@@ -821,12 +821,24 @@ function initGraph() {
   if (!hasLayout && nodes.length) { relayoutActive = true; }
   // Grabbing a node always switches physics off first, so only that node moves and
   // its neighbours stay anchored where they are.
-  network.on('dragStart', (p) => { if (p.nodes.length && (relayoutActive || network.physics.options.enabled)) finishLayout(); });
+  network.on('dragStart', (p) => {
+    // Nodes the app highlighted (a clicked fact, a question's sources) stay selected, and vis-network
+    // drags every selected node together. Move only the grabbed node in that case.
+    // A group the user picked themselves (⌘/Ctrl-click) still moves together.
+    if (p.nodes.length > 1 && appSelection) {
+      const grabbed = network.getNodeAt(p.pointer.DOM);
+      if (grabbed !== undefined) network.selectNodes([grabbed]);
+    }
+    appSelection = false;
+    if (p.nodes.length && (relayoutActive || network.physics.options.enabled)) finishLayout();
+  });
+  network.on('click', () => { appSelection = false; });
   network.on('dragEnd', (p) => { if (p.nodes.length) savePositionsSoon(); });
   updateChrome();
 }
 
 let relayoutActive = false;
+let appSelection = false; // true while the current selection was made by the app, not the user
 let layoutTimer = null;
 function finishLayout() {
   clearTimeout(layoutTimer);
@@ -966,6 +978,7 @@ function highlight(hits) {
   }
   network.setSelection({ nodes: [...nodeIds].filter(id => nodes.get(id)), edges: [...edgeIds].filter(id => edges.get(id)) },
     { unselectAll: true, highlightEdges: false });
+  appSelection = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1306,7 +1319,7 @@ $('facts').addEventListener('click', e => {
   if (!li) return;
   if (e.target.classList.contains('x')) return removeTriple(li.dataset.id);
   const t = store.triples.find(t => t.id === li.dataset.id);
-  if (t) { network.setSelection({ nodes: [t.s, t.o], edges: [t.id] }); network.focus(t.s, { scale: 1.1, animation: true }); }
+  if (t) { network.setSelection({ nodes: [t.s, t.o], edges: [t.id] }); appSelection = true; network.focus(t.s, { scale: 1.1, animation: true }); }
 });
 
 (async () => {
