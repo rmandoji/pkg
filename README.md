@@ -1,4 +1,4 @@
-# Personal Knowledge Graph
+# Locally Generated Personal Knowledge Graph
 
 A local web app that turns plain text and photos into a knowledge graph, using models running on your own machine through [Ollama](https://ollama.com). Nothing leaves your computer.
 
