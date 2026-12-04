@@ -947,9 +947,26 @@ async function ask() {
     st.textContent = 'Embedding query…';
     const { vectors: [qv] } = await embed([q], 'query');
     const k = Math.max(1, parseInt($('topK').value, 10) || 6);
-    const hits = pool.map(it => ({ ...it, score: cosine(qv, it.vec) })).sort((a, b) => b.score - a.score).slice(0, k);
+    const ranked = pool.map(it => ({ ...it, score: cosine(qv, it.vec) })).sort((a, b) => b.score - a.score);
+    const hits = ranked.slice(0, k);
+    // Follow the graph one step: questions like "Where does Kathy's brother live?" first find
+    // "Jose sibling of Kathy", and the answer is in a fact about Jose that may not look like the question.
+    // So add the facts about every person, organisation etc. named in the top hits (places are
+    // left out because they connect to too much), best-matching first.
+    const inHits = new Set(hits);
+    const linked = new Set();
+    for (const h of hits) {
+      const ts = h.triple ? [h.triple] : h.source ? store.triples.filter(t => t.sourceId === h.source.id) : [];
+      for (const t of ts) for (const key of [t.s, t.o]) {
+        const type = store.entities[key]?.type;
+        if (type && type !== 'place' && type !== 'photo') linked.add(key);
+      }
+    }
+    const extra = ranked.filter(h => !inHits.has(h) && h.triple && (linked.has(h.triple.s) || linked.has(h.triple.o)))
+      .slice(0, 12).map(h => ({ ...h, linked: true }));
+    hits.push(...extra);
 
-    $('hits').innerHTML = hits.map(h => `<li><span class="score">${h.score.toFixed(3)}</span><span class="kind">${h.kind}</span>${h.source?.photo ? `<img src="${esc(h.source.photo)}" alt="">` : ''}<span>${esc(h.text)}</span></li>`).join('');
+    $('hits').innerHTML = hits.map(h => `<li${h.linked ? ' title="Added because it is about someone in the top results"' : ''}><span class="score">${h.score.toFixed(3)}</span><span class="kind">${h.linked ? 'linked' : h.kind}</span>${h.source?.photo ? `<img src="${esc(h.source.photo)}" alt="">` : ''}<span>${esc(h.text)}</span></li>`).join('');
     highlight(hits);
 
     st.textContent = 'Generating answer…';
@@ -957,12 +974,12 @@ async function ask() {
     const res = await ollama('/api/chat', {
       model: $('chatModel').value, stream: false, options: { temperature: 0.2 },
       messages: [
-        { role: 'system', content: 'Answer the question using only the facts provided from the user\'s personal knowledge graph. Be concise, answer in natural sentences, and do not cite fact numbers like [1]. If the facts do not contain the answer, say you don\'t know based on the graph. Treat every listed fact as true, including those marked (inferred): they were derived from the user\'s own facts and photos or from well-known general knowledge. When your answer rests on an inferred fact, briefly say so (e.g. "based on the photo" or "inferred"). When a question asks about several people, answer for each of them.' },
+        { role: 'system', content: 'Answer the question using only the facts provided from the user\'s personal knowledge graph. Facts are about the exact people and things they name: never assume a fact about one person also applies to someone else, not even a spouse, child or sibling (relatives often live, work and like things differently). Use the most direct fact, e.g. "Jose lives in Mexico City" answers where Jose lives even if his sister lives elsewhere. If no fact states the answer for the person asked about, say the graph doesn\'t say; you may add what is known about a relative, clearly as that relative\'s fact. Answer only what was asked. Be concise, answer in natural sentences, and do not cite fact numbers like [1]. If the facts do not contain the answer, say you don\'t know based on the graph. Treat every listed fact as true, including those marked (inferred): they were derived from the user\'s own facts and photos or from well-known general knowledge. When your answer rests on an inferred fact, briefly say so (e.g. "based on the photo" or "inferred"). When a question asks about several people, answer for each of them.' },
         { role: 'user', content: `Facts:\n${context}\n\nQuestion: ${q}` },
       ],
     });
     $('answer').textContent = res.message.content.trim();
-    st.className = 'status ok'; st.textContent = `Used top ${hits.length} entries.`;
+    st.className = 'status ok'; st.textContent = `Used top ${k} entries${extra.length ? ` + ${extra.length} linked fact(s)` : ''}.`;
   } catch (e) {
     st.className = 'status err'; st.textContent = e.message;
   } finally {
