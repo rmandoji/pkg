@@ -379,6 +379,10 @@ Rules:
   Never produce both (Anna, works_in, Austin) and (Anna, works_in, Texas).
   Whenever a state, region or country follows a city, you MUST output the (City, located_in, ...) fact; do not drop it.
 - Write abbreviations of places out in full: "CT" -> "Connecticut", "NYC" -> "New York", "SF" -> "San Francisco", "UK" -> "United Kingdom".
+- Traits of a person (gender, nationality, diet, profession) are facts with a short value as the object:
+  "Mike and Jose are male, Kathy is female" -> (Mike, gender, Male), (Jose, gender, Male), (Kathy, gender, Female).
+  "Lina is a vegetarian nurse" -> (Lina, diet, Vegetarian), (Lina, profession, Nurse).
+  Never use True, False, Yes or No as an object.
 - Do not invent facts that are not supported by the text.
 - If an entity matches one in the "Known entities" list, reuse that exact name.
 - Every subject and object in triples must also appear in entities.`;
@@ -418,9 +422,28 @@ function addMissingContainment(parsed, text) {
   }
 }
 
+// Gender words in any form -> one canonical value.
+const GENDER = { male: 'Male', males: 'Male', man: 'Male', men: 'Male', boy: 'Male', boys: 'Male',
+  female: 'Female', females: 'Female', woman: 'Female', women: 'Female', girl: 'Female', girls: 'Female' };
+// Models sometimes store a trait as a yes/no flag: (Mike, male, True). Rewrite it as (Mike, gender, Male),
+// or (Lina, is_vegetarian, True) as (Lina, is, Vegetarian); drop "False" flags. Returns null to drop.
+function normalizeTrait(t) {
+  const pred = normKey(t.predicate).replace(/\s+/g, '_'), obj = normKey(t.object);
+  if (['true', 'yes'].includes(obj)) {
+    const trait = pred.replace(/^(is|is_a|is_an|has)_/, '');
+    if (GENDER[trait]) return { ...t, predicate: 'gender', object: GENDER[trait] };
+    return { ...t, predicate: 'is', object: tidyLabel(trait.replace(/_/g, ' ')) };
+  }
+  if (['false', 'no'].includes(obj)) return null;
+  if (GENDER[obj] && ['is', 'is_a', 'is_an', 'gender', 'sex'].includes(pred)) return { ...t, predicate: 'gender', object: GENDER[obj] };
+  return t;
+}
+
 // Merge extracted entities/triples into the store; returns what was new.
 function mergeExtraction(parsed, sourceId, text = '') {
   parsed.entities = parsed.entities || []; parsed.triples = parsed.triples || [];
+  parsed.triples = parsed.triples.filter(t => t && t.subject && t.predicate && t.object).map(normalizeTrait).filter(Boolean);
+  for (const t of parsed.triples) if (t.predicate === 'gender' || t.predicate === 'is') parsed.entities.push({ name: t.object, type: 'concept' });
   if (text) addMissingContainment(parsed, text);
   const typeOf = {};
   for (const e of parsed.entities || []) {
@@ -992,6 +1015,14 @@ const KIN_TERMS = [
   [/^(nephew|niece)s?$/, ['sibling', 'child'], ['spouse', 'sibling', 'child']],
   [/^cousins?$/, ['parent', 'sibling', 'child']],
 ];
+// "brother", "aunt", "son-in-law"… imply a gender; neutral words ("sibling", "cousin") don't.
+const termGender = (term) => /^(brother|husband|son|father|dad|uncle|nephew|grandfather|grandson|boyfriend)/.test(term) ? 'male'
+  : /^(sister|wife|daughter|mother|mom|mum|aunt|niece|grandmother|granddaughter|girlfriend)/.test(term) ? 'female' : null;
+const genderOf = (key) => {
+  const t = store.triples.find(t => t.s === key && t.p === 'gender');
+  return t ? normKey(store.entities[t.o]?.label || t.o) : null;
+};
+
 function resolveKin(q) {
   const lines = [], people = new Set();
   const re = /([A-Za-z][\w-]*(?: [A-Z][\w-]*)?)((?:['’]s\s+[a-z]+(?:[\s-]in[\s-]laws?)?)+)/g;
@@ -1011,13 +1042,17 @@ function resolveKin(q) {
         for (const rel of chain) step = kinStep(step, rel);
         step.forEach(k => next.add(k));
       }
-      cur = [...next]; path += `'s ${term}`;
+      // Keep only people of the right gender; anyone whose gender isn't recorded stays in.
+      const g = termGender(term);
+      cur = [...next].filter(k => !g || !genderOf(k) || genderOf(k) === g);
+      path += `'s ${term}`;
     }
     if (!ok) continue;
     if (cur.length) {
       cur.forEach(k => people.add(k));
-      const gendered = /brother|sister|wife|husband|son|daughter|mother|father|mom|dad|mum|uncle|aunt|nephew|niece|grand/.test(path);
-      lines.push(`${path}: ${cur.map(k => store.entities[k]?.label || k).join(', ')}${gendered && cur.length > 1 ? " (the graph doesn't record gender, so everyone in that position is listed)" : ''}`);
+      const unsure = /brother|sister|wife|husband|son|daughter|mother|father|mom|dad|mum|uncle|aunt|nephew|niece|grand/.test(path)
+        && cur.length > 1 && cur.some(k => !genderOf(k));
+      lines.push(`${path}: ${cur.map(k => store.entities[k]?.label || k).join(', ')}${unsure ? " (gender isn't recorded for everyone, so all who could fit are listed)" : ''}`);
     } else lines.push(`${path}: nobody in the graph`);
   }
   return { lines, people };
