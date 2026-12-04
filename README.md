@@ -13,8 +13,8 @@ One multimodal model, **qwen3.5:4b**, reads both text and photos, plus a small e
 
 ## Requirements
 
-- macOS, Linux or Windows with **Python 3.8+** (standard library only, no packages to install)
-- **[Ollama](https://ollama.com/download)**, running
+- macOS, Linux or Windows 10/11 with **Python 3.8+** (standard library only, no packages to install; Macs have it once Apple's command line tools are installed)
+- **[Ollama](https://ollama.com/download)** 0.30 or newer
 - About **4.5 GB of disk** for the models and **8 GB+ of RAM** (16 GB recommended). Expect 6–9 GB in use while the model is loaded; it stays loaded for 10 minutes after the last request, so there's no reload between steps.
 
 ## Setup on a Mac (no coding needed)
@@ -34,7 +34,25 @@ One multimodal model, **qwen3.5:4b**, reads both text and photos, plus a small e
 
 Next time, just double-click `Start Knowledge Graph.command` again; your graph is right where you left it.
 
+## Setup on Windows (no coding needed)
+
+1. **Install Ollama** from [ollama.com/download](https://ollama.com/download) (Windows version) and run the installer. Ollama 0.30 or newer is needed; if you already have it, update it.
+2. **Install Python** from [python.org/downloads/windows](https://www.python.org/downloads/windows/). On the installer's first screen, **tick "Add python.exe to PATH"**, then click Install Now.
+3. **Download this app:** on the [Releases page](../../releases), click **Source code (zip)** under the latest version. Right-click the zip, choose **Extract All…**, and put the folder somewhere permanent, such as Documents.
+4. **Double-click `Start Knowledge Graph (Windows).bat`** in that folder. A black window opens and:
+   - starts Ollama if it isn't running,
+   - downloads the two models the first time (about 3.6 GB),
+   - starts the app and opens it in your browser at **http://localhost:8765**.
+
+   Keep that window open while you use the app. To stop, close the window.
+
+**If Windows shows "Windows protected your PC"**, click **More info**, then **Run anyway**. This appears because the file was downloaded and isn't signed. You only need to do this once.
+
+The app runs best on a PC with **16 GB of memory**. It also runs without a graphics card, but answers and photo descriptions take noticeably longer.
+
 ## Setup from Terminal (Mac, Linux, Windows)
+
+On any system you can also run `python3 launch.py` (Windows: `py launch.py`), which does what the double-click launchers do. Or do it by hand:
 
 1. Install Ollama, then pull the two models:
 
@@ -75,6 +93,8 @@ Both stay on your machine and are excluded from git by `.gitignore`. To start ov
 | `server.py` | Serves the page, saves `graph.json` and photos, and forwards requests to Ollama |
 | `compare.html` | Side-by-side comparison of two vision models on the same images: http://localhost:8765/compare.html |
 | `Start Knowledge Graph.command` | Mac launcher: double-click to check Ollama, download models, start the app and open it |
+| `Start Knowledge Graph (Windows).bat` | Windows launcher: double-click; runs `launch.py` |
+| `launch.py` | Checks Ollama, downloads missing models, starts the app and opens the browser |
 | `lib/vis-network.min.js` | Graph drawing library ([vis-network](https://github.com/visjs/vis-network) 9.1.9, Apache-2.0 / MIT), bundled so the app works offline |
 
 ## Settings

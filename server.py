@@ -25,6 +25,11 @@ EMPTY_GRAPH = {"version": 1, "entities": {}, "triples": [], "sources": [], "posi
 
 
 class Handler(SimpleHTTPRequestHandler):
+    # Windows takes file types from the registry, which can serve .js as text/plain; pin the ones the app uses.
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
+                      ".js": "text/javascript", ".html": "text/html", ".json": "application/json",
+                      ".css": "text/css", ".jpg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml"}
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
 
