@@ -104,7 +104,7 @@
     <header>
       <h1>Personal Knowledge Graph</h1>
       <div class="models">
-        <div><label class="small" for="chatModel">Extraction / answer model</label><select id="chatModel"></select></div>
+        <div><label class="small" for="chatModel">Language &amp; vision model</label><select id="chatModel"></select></div>
         <div><label class="small" for="embedModel">Embedding model</label><select id="embedModel"></select></div>
       </div>
       <div class="status" id="ollamaStatus" style="margin-top:6px">Connecting to Ollama…</div>
@@ -132,7 +132,6 @@
           <textarea id="photoCaption" class="caption" placeholder="Caption: who is in it and where, e.g. &quot;Tim and Lina at a Yankees game&quot;. The model can't tell who people are on its own."></textarea>
           <div class="row">
             <button id="photoBtn">📷 Describe &amp; suggest facts</button>
-            <label class="k">vision <select id="visionModel" style="width:150px"></select></label>
             <button class="ghost" id="photoClearBtn">Remove</button>
           </div>
         </div>
@@ -198,7 +197,8 @@
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
-const DEFAULT_CHAT = 'llama3.1:8b';
+// One multimodal model reads text and photos, so Ollama never has to swap models.
+const DEFAULT_CHAT = 'qwen3.5:4b';
 const DEFAULT_EMBED = 'nomic-embed-text';
 const TYPES = {
   person:       '#6ea8fe',
@@ -211,7 +211,6 @@ const TYPES = {
   other:        '#8b93a5',
   photo:        '#4cc3c3',
 };
-const DEFAULT_VISION = 'qwen2.5vl:7b';
 // Types the LLM may assign; "photo" is only ever created by the app itself.
 const ENTITY_TYPES = Object.keys(TYPES).filter(t => t !== 'photo');
 
@@ -274,11 +273,28 @@ function savePositionsSoon() {
 // Ollama (proxied through server.py at /ollama/*)
 // ---------------------------------------------------------------------------
 async function ollama(path, body) {
-  const r = await fetch('/ollama' + path, body ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  } : undefined);
+  const chat = path === '/api/chat' && body;
+  if (chat) body = {
+    // Thinking models (qwen3.5) would otherwise reason at length before every answer; other models ignore this.
+    think: false, keep_alive: '10m', ...body,
+    // Cap the output so a model stuck repeating itself can't run (and block Ollama) for minutes.
+    options: { num_predict: 2048, ...(body.options || {}) },
+  };
+  // Never leave the page waiting forever on a stuck model.
+  const ctl = new AbortController();
+  const timer = chat ? setTimeout(() => ctl.abort(), 180000) : null;
+  let r;
+  try {
+    r = await fetch('/ollama' + path, body ? {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal,
+    } : undefined);
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(`${body.model} didn't answer within 3 minutes. If this repeats, quit and reopen Ollama, then try again.`);
+    throw e;
+  } finally { clearTimeout(timer); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || `Ollama ${path} failed (${r.status})`);
+  if (chat && body.format && data.done_reason === 'length') throw new Error(`${body.model} ran on without finishing its answer. Try again, or split the text into shorter pieces.`);
   return data;
 }
 
@@ -288,16 +304,14 @@ async function loadModels() {
     const { models = [] } = await ollama('/api/tags');
     const names = models.map(m => m.name);
     const isEmbed = (n) => /embed|minilm|bge|e5|gte|arctic/i.test(n);
-    fillSelect($('chatModel'), names.filter(n => !isEmbed(n)), DEFAULT_CHAT, 'chatModel');
+    fillSelect($('chatModel'), names.filter(n => !isEmbed(n)), DEFAULT_CHAT, 'model');
     fillSelect($('embedModel'), names.filter(isEmbed), DEFAULT_EMBED, 'embedModel');
-    const isVision = (n) => /vl|vision|llava|internvl|gemma3|minicpm|moondream/i.test(n);
-    fillSelect($('visionModel'), names.filter(isVision), DEFAULT_VISION, 'visionModel');
     const missing = [];
-    if (!names.some(n => !isEmbed(n))) missing.push(DEFAULT_CHAT);
+    if (!names.some(n => modelKey(n) === DEFAULT_CHAT)) missing.push(DEFAULT_CHAT);
     if (!names.some(isEmbed)) missing.push(DEFAULT_EMBED);
     if (missing.length) {
-      st.className = 'status err';
-      st.textContent = `Ollama connected, but no model found. Run: ollama pull ${missing.join(' && ollama pull ')}`;
+      st.className = names.length ? 'status' : 'status err';
+      st.textContent = `Ollama connected · missing ${missing.join(', ')}. Run: ollama pull ${missing.join(' && ollama pull ')}`;
     } else {
       st.className = 'status ok';
       st.textContent = `Ollama connected · ${names.length} model(s)`;
@@ -599,17 +613,28 @@ Extra rules for photos:
   Locations that appear inside an app or website (delivery address, "Deliver to", weather city, map pin, account region)
   are not where the photo was taken and not facts about places visited; skip them.`;
 
+// Ollama reports what each model can do; only models with "vision" accept images.
+const visionCache = {};
+async function canSee(model) {
+  if (!(model in visionCache)) {
+    try { visionCache[model] = ((await ollama('/api/show', { model })).capabilities || []).includes('vision'); }
+    catch { visionCache[model] = true; } // older Ollama: let the request itself decide
+  }
+  return visionCache[model];
+}
+
 async function describePhoto() {
   if (!photo) return;
   const btn = $('photoBtn'), st = $('photoStatus');
   const caption = $('photoCaption').value.trim();
   btn.disabled = true; st.className = 'status'; resetPhotoResults();
   try {
-    const vModel = $('visionModel').value;
+    const vModel = $('chatModel').value;
+    if (!(await canSee(vModel))) throw new Error(`${vModel} can't read images. Pick a vision model such as ${DEFAULT_CHAT} at the top.`);
     st.textContent = `Looking at the photo with ${vModel}… (often 20–40 s)`;
     const prompt = DESCRIBE_PROMPT + (caption ? `\n\nThe owner's caption for this photo: "${caption}". Use the names from it when it is clear who is who.` : '');
     const vres = await ollama('/api/chat', {
-      model: vModel, stream: false, keep_alive: '10m',
+      model: vModel, stream: false,
       options: { temperature: 0, num_predict: 1024, repeat_penalty: 1.1 },
       messages: [{ role: 'user', content: prompt, images: [photo.b64] }],
     });
