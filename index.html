@@ -931,6 +931,98 @@ function cosine(a, b) {
   return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
 }
 
+// Two prompts: a small model follows one short set of rules far more reliably than one long mixed set.
+const FACT_RULES = `You answer questions using facts from the user's personal knowledge graph.
+Rules:
+1. Each fact is only about the people and things it names. Never apply a fact about one person to anyone else,
+   not a spouse, child, sibling or friend. "Matt visited Italy" says nothing about Ava; "Kathy lives in New York"
+   says nothing about her brother.
+2. Answer only from the listed facts. If no fact states the answer for that exact person, say the graph doesn't say;
+   you may mention a relative's fact, clearly as the relative's.
+3. Every listed fact is true, including those marked (inferred): they come from the user's own facts and photos or from
+   well-known general knowledge. When the answer rests on an inferred fact or a photo, say so briefly.
+4. "Who's who" lines were worked out exactly from the family facts: trust them.
+5. When a question is about several people, answer for each of them.
+6. Be concise and write natural sentences. Don't give advice or suggestions. Don't cite fact numbers like [1].`;
+
+const ADVICE_RULES = `You help the user plan something for a person in their personal knowledge graph.
+1. The "Who's who" lines say exactly who the question is about (worked out from the family facts): trust them.
+2. In one sentence, name that person and the facts about THAT person that matter (where they live, what they love).
+   Only use facts that name that exact person; never borrow another person's facts.
+3. Then give two or three concrete suggestions from general knowledge that fit those facts, e.g. well-known,
+   long-established places in their city that serve what they love. Say these are suggestions rather than facts
+   from the graph, and that it's worth checking they're still open.
+4. Be concise. Don't cite fact numbers like [1].`;
+
+const isAdviceQuestion = (q) => /\b(recommend\w*|suggest\w*|ideas?|gifts?|presents?|should (i|we)|what to (get|buy|do)|where to (go|eat|take)|plan\w*)\b/i.test(q);
+
+// ---- Family relations, worked out in code ("Jose's brother-in-law", "Kathy's kids") ---------------
+// A small model often gets in-law chains wrong, but the graph has the answer exactly.
+const KIN_PREDS = {
+  sibling: ['sibling_of', 'brother_of', 'sister_of'],
+  spouse: ['married_to', 'spouse_of', 'wife_of', 'husband_of', 'partner_of'],
+  parent: ['parent_of', 'mother_of', 'father_of'],   // (parent, p, child)
+  child: ['child_of', 'son_of', 'daughter_of'],      // (child, p, parent)
+};
+function kinStep(keys, rel) {
+  const out = new Set();
+  const has = (t, list) => list.includes(t.p);
+  for (const x of keys) for (const t of store.triples) {
+    if (rel === 'sibling' && has(t, KIN_PREDS.sibling)) { if (t.s === x) out.add(t.o); if (t.o === x) out.add(t.s); }
+    if (rel === 'spouse' && has(t, KIN_PREDS.spouse)) { if (t.s === x) out.add(t.o); if (t.o === x) out.add(t.s); }
+    if (rel === 'parent') { if (has(t, KIN_PREDS.parent) && t.o === x) out.add(t.s); if (has(t, KIN_PREDS.child) && t.s === x) out.add(t.o); }
+    if (rel === 'child') { if (has(t, KIN_PREDS.parent) && t.s === x) out.add(t.o); if (has(t, KIN_PREDS.child) && t.o === x) out.add(t.s); }
+  }
+  // Children of the same parent are siblings too.
+  if (rel === 'sibling') for (const p of kinStep(keys, 'parent')) for (const c of kinStep([p], 'child')) out.add(c);
+  for (const x of keys) out.delete(x);
+  return [...out].filter(k => store.entities[k]?.type === 'person' || !store.entities[k]?.type);
+}
+const KIN_TERMS = [
+  [/^(brother|sister|sibling)s?-in-law$/, ['spouse', 'sibling'], ['sibling', 'spouse']],
+  [/^(mother|father|parent)s?-in-law$/, ['spouse', 'parent']],
+  [/^(son|daughter|child|children)s?-in-law$/, ['child', 'spouse']],
+  [/^(brother|sister|sibling)s?$/, ['sibling']],
+  [/^(wife|husband|spouse|partner)s?$/, ['spouse']],
+  [/^(son|daughter|kid|child|children)s?$/, ['child']],
+  [/^(mother|father|mom|dad|mum|parent)s?$/, ['parent']],
+  [/^(grandmother|grandfather|grandparent)s?$/, ['parent', 'parent']],
+  [/^(grandson|granddaughter|grandchild|grandchildren|grandkid)s?$/, ['child', 'child']],
+  [/^(uncle|aunt)s?$/, ['parent', 'sibling'], ['parent', 'sibling', 'spouse']],
+  [/^(nephew|niece)s?$/, ['sibling', 'child'], ['spouse', 'sibling', 'child']],
+  [/^cousins?$/, ['parent', 'sibling', 'child']],
+];
+function resolveKin(q) {
+  const lines = [], people = new Set();
+  const re = /([A-Za-z][\w-]*(?: [A-Z][\w-]*)?)((?:['’]s\s+[a-z]+(?:[\s-]in[\s-]laws?)?)+)/g;
+  for (const m of q.matchAll(re)) {
+    // "take Jose's…" can match two words; fall back to the last one.
+    let start = normKey(m[1]);
+    if (store.entities[start]?.type !== 'person') start = normKey(m[1].split(' ').pop());
+    if (store.entities[start]?.type !== 'person') continue;
+    let cur = [start], path = store.entities[start].label, ok = true;
+    for (const raw of m[2].split(/['’]s\s+/).filter(Boolean)) {
+      const term = raw.trim().toLowerCase().replace(/[\s-]+in[\s-]+law(s?)$/, '-in-law$1');
+      const rule = KIN_TERMS.find(([rx]) => rx.test(term));
+      if (!rule) { ok = false; break; }
+      const next = new Set();
+      for (const chain of rule.slice(1)) {
+        let step = cur;
+        for (const rel of chain) step = kinStep(step, rel);
+        step.forEach(k => next.add(k));
+      }
+      cur = [...next]; path += `'s ${term}`;
+    }
+    if (!ok) continue;
+    if (cur.length) {
+      cur.forEach(k => people.add(k));
+      const gendered = /brother|sister|wife|husband|son|daughter|mother|father|mom|dad|mum|uncle|aunt|nephew|niece|grand/.test(path);
+      lines.push(`${path}: ${cur.map(k => store.entities[k]?.label || k).join(', ')}${gendered && cur.length > 1 ? " (the graph doesn't record gender, so everyone in that position is listed)" : ''}`);
+    } else lines.push(`${path}: nobody in the graph`);
+  }
+  return { lines, people };
+}
+
 async function ask() {
   const q = $('query').value.trim();
   if (!q) return;
@@ -954,7 +1046,12 @@ async function ask() {
     // So add the facts about every person, organisation etc. named in the top hits (places are
     // left out because they connect to too much), best-matching first.
     const inHits = new Set(hits);
-    const linked = new Set();
+    const kin = resolveKin(q);
+    // Facts about the people a family phrase points to come first, whatever their score.
+    const kinFacts = ranked.filter(h => !inHits.has(h) && h.triple && (kin.people.has(h.triple.s) || kin.people.has(h.triple.o)))
+      .slice(0, 10).map(h => ({ ...h, linked: true }));
+    kinFacts.forEach(h => inHits.add(ranked.find(r => r.triple === h.triple)));
+    const linked = new Set(kin.people);
     for (const h of hits) {
       const ts = h.triple ? [h.triple] : h.source ? store.triples.filter(t => t.sourceId === h.source.id) : [];
       for (const t of ts) for (const key of [t.s, t.o]) {
@@ -964,22 +1061,26 @@ async function ask() {
     }
     const extra = ranked.filter(h => !inHits.has(h) && h.triple && (linked.has(h.triple.s) || linked.has(h.triple.o)))
       .slice(0, 12).map(h => ({ ...h, linked: true }));
-    hits.push(...extra);
+    hits.push(...kinFacts, ...extra);
 
     $('hits').innerHTML = hits.map(h => `<li${h.linked ? ' title="Added because it is about someone in the top results"' : ''}><span class="score">${h.score.toFixed(3)}</span><span class="kind">${h.linked ? 'linked' : h.kind}</span>${h.source?.photo ? `<img src="${esc(h.source.photo)}" alt="">` : ''}<span>${esc(h.text)}</span></li>`).join('');
     highlight(hits);
 
     st.textContent = 'Generating answer…';
+    const advice = isAdviceQuestion(q);
+    const whosWho = kin.lines.length ? `Who's who:\n${kin.lines.map(l => '- ' + l).join('\n')}\n\n` : '';
     const context = hits.map((h, i) => `[${i + 1}]${h.kind === 'insight' ? ' (inferred)' : ''}${h.kind === 'photo' ? ' (from a photo)' : ''} ${h.text.replace(/photo:[a-z0-9]+/g, 'a photo')}`).join('\n');
     const res = await ollama('/api/chat', {
-      model: $('chatModel').value, stream: false, options: { temperature: 0.2 },
+      model: $('chatModel').value, stream: false, options: { temperature: 0 },
       messages: [
-        { role: 'system', content: 'Answer the question using only the facts provided from the user\'s personal knowledge graph. Facts are about the exact people and things they name: never assume a fact about one person also applies to someone else, not even a spouse, child or sibling (relatives often live, work and like things differently). Use the most direct fact, e.g. "Jose lives in Mexico City" answers where Jose lives even if his sister lives elsewhere. If no fact states the answer for the person asked about, say the graph doesn\'t say; you may add what is known about a relative, clearly as that relative\'s fact. Answer only what was asked. Be concise, answer in natural sentences, and do not cite fact numbers like [1]. If the facts do not contain the answer, say you don\'t know based on the graph. Treat every listed fact as true, including those marked (inferred): they were derived from the user\'s own facts and photos or from well-known general knowledge. When your answer rests on an inferred fact, briefly say so (e.g. "based on the photo" or "inferred"). When a question asks about several people, answer for each of them.' },
-        { role: 'user', content: `Facts:\n${context}\n\nQuestion: ${q}` },
+        { role: 'system', content: advice ? ADVICE_RULES : FACT_RULES },
+        { role: 'user', content: `${whosWho}Facts:\n${context}\n\nQuestion: ${q}` },
       ],
     });
     $('answer').textContent = res.message.content.trim();
-    st.className = 'status ok'; st.textContent = `Used top ${k} entries${extra.length ? ` + ${extra.length} linked fact(s)` : ''}.`;
+    const nLinked = kinFacts.length + extra.length;
+    st.className = 'status ok';
+    st.textContent = `Used top ${k} entries${nLinked ? ` + ${nLinked} linked fact(s)` : ''}${kin.lines.length ? ' · ' + kin.lines.join('; ') : ''}${advice ? ' · with suggestions' : ''}.`;
   } catch (e) {
     st.className = 'status err'; st.textContent = e.message;
   } finally {
