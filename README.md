@@ -17,7 +17,24 @@ One multimodal model, **qwen3.5:4b**, reads both text and photos, plus a small e
 - **[Ollama](https://ollama.com/download)**, running
 - About **4.5 GB of disk** for the models and **8 GB+ of RAM** (16 GB recommended). Expect 6–9 GB in use while the model is loaded; it stays loaded for 10 minutes after the last request, so there's no reload between steps.
 
-## Setup
+## Setup on a Mac (no coding needed)
+
+1. **Install Ollama** from [ollama.com/download](https://ollama.com/download): open the downloaded file, drag Ollama to Applications, and open it once.
+2. **Download this app:** on the [Releases page](../../releases), click **Source code (zip)** under the latest version, then double-click the zip to unpack it. Move the folder somewhere permanent, such as Documents.
+3. **Double-click `Start Knowledge Graph.command`** in that folder. A Terminal window opens and:
+   - starts Ollama if it isn't running,
+   - downloads the two models the first time (about 4.5 GB, so give it a while),
+   - starts the app and opens it in your browser at **http://localhost:8765**.
+
+   Keep that window open while you use the app. To stop, close the window.
+
+**The first time, macOS may refuse to open the file** ("Apple could not verify…"), because it was downloaded from the internet and isn't signed by an Apple-registered developer. Click **Done**, then open **System Settings → Privacy & Security**, scroll down to the message about *Start Knowledge Graph.command*, click **Open Anyway**, and confirm. You only need to do this once.
+
+**If macOS asks to install "command line developer tools"**, click **Install**, wait for it to finish (5–10 minutes), then double-click the file again. This gives your Mac the Python it needs to run the app.
+
+Next time, just double-click `Start Knowledge Graph.command` again; your graph is right where you left it.
+
+## Setup from Terminal (Mac, Linux, Windows)
 
 1. Install Ollama, then pull the two models:
 
@@ -57,6 +74,7 @@ Both stay on your machine and are excluded from git by `.gitignore`. To start ov
 | `index.html` | The app (single page, no build step) |
 | `server.py` | Serves the page, saves `graph.json` and photos, and forwards requests to Ollama |
 | `compare.html` | Side-by-side comparison of two vision models on the same images: http://localhost:8765/compare.html |
+| `Start Knowledge Graph.command` | Mac launcher: double-click to check Ollama, download models, start the app and open it |
 | `lib/vis-network.min.js` | Graph drawing library ([vis-network](https://github.com/visjs/vis-network) 9.1.9, Apache-2.0 / MIT), bundled so the app works offline |
 
 ## Settings
