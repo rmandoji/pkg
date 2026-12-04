@@ -1,0 +1,15 @@
+# Personal data: each person builds their own graph locally
+graph.json
+.graph-*.json
+photos/
+
+# Screenshots used while developing
+test-images/
+
+# Local tool settings (Claude app preview config)
+.claude/
+
+# macOS / editor clutter
+.DS_Store
+__pycache__/
+*.pyc

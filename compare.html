@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vision model comparison</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1e222b; --border: #2a2f3a;
+    --text: #e6e8ee; --muted: #8b93a5; --accent: #6ea8fe; --accent-2: #3d7ee8;
+    --ok: #4cc38a; --warn: #f0b429; --err: #ef5b5b; --a: #6ea8fe; --b: #c792ea;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--border); background: var(--panel);
+    display: flex; align-items: baseline; gap: 16px; }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header a { color: var(--muted); font-size: 13px; }
+  .wrap { padding: 20px 24px; max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  label.small { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px;
+    text-transform: uppercase; letter-spacing: .04em; }
+  select, textarea { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 9px; font: inherit; }
+  textarea { resize: vertical; min-height: 120px; font-size: 13px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .drop { border: 2px dashed var(--border); border-radius: 8px; padding: 22px; text-align: center; color: var(--muted);
+    cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop.over { border-color: var(--accent); background: rgba(110,168,254,.06); color: var(--text); }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button { background: var(--accent-2); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px;
+    font: inherit; font-weight: 500; cursor: pointer; }
+  button:hover { background: var(--accent); }
+  button:disabled { opacity: .5; cursor: progress; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+  button.ghost:hover { color: var(--text); border-color: var(--muted); }
+  .status { font-size: 12.5px; color: var(--muted); }
+  .status.err { color: var(--err); } .status.ok { color: var(--ok); }
+  .row { display: grid; grid-template-columns: 260px 1fr 1fr; gap: 14px; align-items: start; }
+  .row.head { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .thumb { position: sticky; top: 12px; }
+  .thumb img { width: 100%; border-radius: 6px; border: 1px solid var(--border); display: block; }
+  .thumb .meta { font-size: 11.5px; color: var(--muted); margin-top: 4px; word-break: break-all; }
+  .thumb button { margin-top: 6px; padding: 3px 8px; font-size: 12px; }
+  .out { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; min-height: 120px; }
+  .out.a { border-top: 3px solid var(--a); } .out.b { border-top: 3px solid var(--b); }
+  .out .stats { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .out .stats b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .out .text { white-space: pre-wrap; font-size: 13px; }
+  .out.pending .text { color: var(--muted); font-style: italic; }
+  .out.error .text { color: var(--err); }
+  .pick { margin-top: 10px; display: flex; gap: 6px; }
+  .pick button { padding: 3px 10px; font-size: 12px; }
+  .pick button.on { background: var(--ok); color: #08130d; }
+  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .summary .card h3 { margin: 0 0 6px; font-size: 13px; }
+  .summary table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .summary td { padding: 3px 0; } .summary td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .empty { color: var(--muted); text-align: center; padding: 30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vision model comparison</h1>
+  <span class="status">Same image and prompt go to both models; results side by side.</span>
+  <a href="/">← back to the knowledge graph</a>
+</header>
+
+<div class="wrap">
+  <div class="controls">
+    <div class="card">
+      <label class="small"><span class="swatch" style="background:var(--a)"></span>Model A</label>
+      <select id="modelA"></select>
+    </div>
+    <div class="card">
+      <label class="small"><span class="swatch" style="background:var(--b)"></span>Model B</label>
+      <select id="modelB"></select>
+    </div>
+    <div class="card">
+      <label class="small" for="prompt">Prompt (sent with every image)</label>
+      <textarea id="prompt"></textarea>
+    </div>
+  </div>
+
+  <div class="drop" id="drop">
+    <b>Drop photos or screenshots here</b>, paste one with ⌘V, or click to choose files.<br>
+    <span class="status">Images are shrunk to 1024 px on the long side before sending (same for both models).</span>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+  </div>
+
+  <div class="bar">
+    <button id="runBtn">Run on new images</button>
+    <button class="ghost" id="rerunBtn">Re-run all</button>
+    <button class="ghost" id="clearBtn">Clear images</button>
+    <button class="ghost" id="copyBtn">Copy results as Markdown</button>
+    <span class="status" id="status"></span>
+  </div>
+
+  <div class="summary" id="summary" style="display:none"></div>
+
+  <div id="rows">
+    <div class="empty" id="empty">No images yet.</div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const DEFAULT_A = 'qwen2.5vl:7b';
+const DEFAULT_B = 'hf.co/ggml-org/InternVL3-1B-Instruct-GGUF:Q8_0';
+const DEFAULT_PROMPT = `Describe this image so the details can be added to a personal knowledge graph.
+Cover, as plain sentences:
+- People: how many, what they are doing, clothing or items that identify a team, brand or place. Do not guess identities.
+- Objects and food that stand out.
+- Setting: indoors/outdoors, type of place, and the specific place if a sign, landmark or text makes it clear.
+- Any readable text (signs, screens, labels, jerseys, menus), quoted exactly.
+- If it is a screenshot: which app or website it is, and the main information shown.
+Only state what is visible. Say "unclear" rather than guessing.`;
+
+// images: [{ id, name, b64, url, w, h, results: { A: {...}, B: {...} }, pick }]
+let images = [];
+
+// ---------------------------------------------------------------------------
+// Ollama (through server.py's /ollama proxy)
+// ---------------------------------------------------------------------------
+async function ollama(path, body) {
+  const r = await fetch('/ollama' + path, body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  } : undefined);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Ollama ${path} failed (${r.status})`);
+  return data;
+}
+
+async function loadModels() {
+  try {
+    const { models = [] } = await ollama('/api/tags');
+    const names = models.map(m => m.name).filter(n => !/embed/i.test(n));
+    for (const [sel, def, key] of [[$('modelA'), DEFAULT_A, 'A'], [$('modelB'), DEFAULT_B, 'B']]) {
+      const list = names.includes(def) ? names : [def, ...names];
+      sel.innerHTML = list.map(n => `<option value="${esc(n)}">${esc(n)}${names.includes(n) ? '' : ' (not installed)'}</option>`).join('');
+      sel.value = localStorage.getItem('cmp.model' + key) && list.includes(localStorage.getItem('cmp.model' + key))
+        ? localStorage.getItem('cmp.model' + key) : def;
+      sel.onchange = () => { localStorage.setItem('cmp.model' + key, sel.value); renderSummary(); };
+    }
+  } catch (e) {
+    setStatus('Ollama not reachable: ' + e.message, 'err');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Images: resize to 1024px and keep base64 JPEG
+// ---------------------------------------------------------------------------
+async function addFiles(fileList) {
+  const files = [...fileList];
+  const added = [], skipped = [], failed = [];
+  for (const f of files) {
+    // Some browsers report an empty type for e.g. HEIC, so fall back to the extension.
+    if (!f.type.startsWith('image/') && !/\.(jpe?g|png|gif|webp|bmp|heic|heif|avif|tiff?)$/i.test(f.name)) { failed.push(`${f.name} (not an image)`); continue; }
+    let bmp;
+    try { bmp = await createImageBitmap(f); }
+    catch { failed.push(/\.hei[cf]$/i.test(f.name) ? `${f.name} (HEIC isn't supported by this browser; export it as JPEG)` : `${f.name} (couldn't decode)`); continue; }
+    const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    const url = c.toDataURL('image/jpeg', 0.9);
+    const b64 = url.split(',')[1];
+    if (images.some(i => i.b64 === b64) || added.some(i => i.b64 === b64)) { skipped.push(f.name); continue; }
+    added.push({ id: Math.random().toString(36).slice(2), name: f.name || 'pasted image', url, b64,
+      w, h, ow: bmp.width, oh: bmp.height, results: {}, pick: null });
+  }
+  // Newest first, so what you just dropped is right in view.
+  images = [...added.reverse(), ...images];
+  render();
+  const parts = [];
+  if (added.length) parts.push(`Added ${added.length} image(s). Click "Run" to describe them.`);
+  if (skipped.length) parts.push(`Skipped ${skipped.length} duplicate(s).`);
+  if (failed.length) parts.push(`Couldn't add: ${failed.join('; ')}`);
+  setStatus(parts.join(' '), failed.length ? 'err' : 'ok');
+  if (added.length) $('rows').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------------------------------------------------------------------------
+// Run
+// ---------------------------------------------------------------------------
+async function describe(model, img) {
+  const t0 = performance.now();
+  const res = await ollama('/api/chat', {
+    // num_predict caps runaway output: small models can get stuck repeating a line forever.
+    model, stream: false, options: { temperature: 0, num_predict: 1024, repeat_penalty: 1.1 }, keep_alive: '10m',
+    messages: [{ role: 'user', content: $('prompt').value, images: [img.b64] }],
+  });
+  const ns = (v) => (v || 0) / 1e9;
+  return {
+    model, text: (res.message?.content || '').trim(),
+    wall: (performance.now() - t0) / 1000,
+    load: ns(res.load_duration), promptEval: ns(res.prompt_eval_duration), gen: ns(res.eval_duration),
+    tokens: res.eval_count || 0, promptTokens: res.prompt_eval_count || 0,
+    tps: res.eval_count && res.eval_duration ? res.eval_count / ns(res.eval_duration) : 0,
+  };
+}
+
+let running = false;
+// force=false: only images that have no result yet for the selected model (or that failed).
+async function runAll(force = false) {
+  if (!images.length) return setStatus('Add at least one image first.', 'err');
+  if (running) return;
+  const models = { A: $('modelA').value, B: $('modelB').value };
+  const needs = (img, slot) => { const r = img.results[slot]; return force || !r || r.error || r.model !== models[slot]; };
+  if (force) for (const img of images) { img.results = {}; img.pick = null; }
+  const todo = images.filter(img => needs(img, 'A') || needs(img, 'B'));
+  if (!todo.length) return setStatus('Every image already has results from both models. Use "Re-run all" to redo them.', 'ok');
+  running = true; $('runBtn').disabled = $('rerunBtn').disabled = true;
+  render();
+  try {
+    // One model at a time over the images, so each model is loaded into memory only once.
+    for (const slot of ['A', 'B']) {
+      const list = todo.filter(img => needs(img, slot));
+      for (let i = 0; i < list.length; i++) {
+        const img = list[i];
+        setStatus(`Model ${slot} (${models[slot]}): image ${i + 1} of ${list.length}…`);
+        img.results[slot] = { pending: true };
+        renderRow(img);
+        try { img.results[slot] = await describe(models[slot], img); }
+        catch (e) { img.results[slot] = { error: e.message, model: models[slot] }; }
+        renderRow(img); renderSummary();
+      }
+    }
+    setStatus('Done. Pick the better description for each image to keep score.', 'ok');
+  } finally { running = false; $('runBtn').disabled = $('rerunBtn').disabled = false; }
+}
+
+// ---------------------------------------------------------------------------
+// Render
+// ---------------------------------------------------------------------------
+function setStatus(msg, cls = '') { const s = $('status'); s.className = 'status ' + cls; s.textContent = msg; }
+
+function outHtml(img, slot) {
+  const r = img.results[slot];
+  const cls = slot.toLowerCase();
+  if (!r) return `<div class="out ${cls} pending"><div class="text">Not run yet.</div></div>`;
+  if (r.pending) return `<div class="out ${cls} pending"><div class="text">Describing…</div></div>`;
+  if (r.error) return `<div class="out ${cls} error"><div class="text">${esc(r.error)}</div></div>`;
+  return `<div class="out ${cls}">
+    <div class="stats">
+      <span>total <b>${r.wall.toFixed(1)}s</b></span>
+      ${r.load > 0.05 ? `<span>model load <b>${r.load.toFixed(1)}s</b></span>` : ''}
+      <span>image+prompt <b>${r.promptEval.toFixed(1)}s</b></span>
+      <span>writing <b>${r.gen.toFixed(1)}s</b></span>
+      <span><b>${r.tokens}</b> tokens · <b>${r.tps.toFixed(0)}</b> tok/s</span>
+    </div>
+    <div class="text">${esc(r.text) || '<i>(empty response)</i>'}</div>
+    <div class="pick"><button class="ghost ${img.pick === slot ? 'on' : ''}" data-pick="${slot}" data-id="${img.id}">${img.pick === slot ? '✓ Better' : 'This one is better'}</button></div>
+  </div>`;
+}
+
+function rowHtml(img) {
+  return `<div class="row" id="row-${img.id}" style="margin-bottom:14px">
+    <div class="thumb"><img src="${img.url}" alt="">
+      <div class="meta">${esc(img.name)} · ${img.ow}×${img.oh}${img.ow !== img.w ? ` → ${img.w}×${img.h}` : ''}</div>
+      <button class="ghost" data-remove="${img.id}">Remove</button></div>
+    ${outHtml(img, 'A')}${outHtml(img, 'B')}
+  </div>`;
+}
+
+function render() {
+  $('rows').innerHTML = images.length
+    ? `<div class="row head" style="margin-bottom:8px"><div>Image</div>
+        <div><span class="swatch" style="background:var(--a)"></span>A · ${esc($('modelA').value)}</div>
+        <div><span class="swatch" style="background:var(--b)"></span>B · ${esc($('modelB').value)}</div></div>`
+      + images.map(rowHtml).join('')
+    : '<div class="empty">No images yet.</div>';
+  renderSummary();
+}
+function renderRow(img) {
+  const el = $('row-' + img.id);
+  if (el) el.outerHTML = rowHtml(img); else render();
+}
+
+function renderSummary() {
+  const done = (slot) => images.map(i => i.results[slot]).filter(r => r && !r.pending && !r.error);
+  const any = done('A').length || done('B').length;
+  $('summary').style.display = any ? 'grid' : 'none';
+  if (!any) return;
+  const avg = (arr, f) => arr.length ? arr.reduce((s, r) => s + f(r), 0) / arr.length : 0;
+  $('summary').innerHTML = ['A', 'B'].map(slot => {
+    const rs = done(slot);
+    const wins = images.filter(i => i.pick === slot).length;
+    const errs = images.filter(i => i.results[slot]?.error).length;
+    const model = rs[0]?.model || $('model' + slot).value;
+    return `<div class="card"><h3><span class="swatch" style="background:var(--${slot.toLowerCase()})"></span>${slot} · ${esc(model)}</h3>
+      <table>
+        <tr><td>Images described</td><td>${rs.length}${errs ? ` (${errs} failed)` : ''}</td></tr>
+        <tr><td>Avg time per image (excl. first load)</td><td>${avg(rs, r => r.wall - r.load).toFixed(1)}s</td></tr>
+        <tr><td>First model load</td><td>${Math.max(0, ...rs.map(r => r.load)).toFixed(1)}s</td></tr>
+        <tr><td>Avg description length</td><td>${avg(rs, r => r.tokens).toFixed(0)} tokens</td></tr>
+        <tr><td>Avg writing speed</td><td>${avg(rs, r => r.tps).toFixed(0)} tok/s</td></tr>
+        <tr><td>Picked as better</td><td><b>${wins}</b> of ${images.filter(i => i.pick).length}</td></tr>
+      </table></div>`;
+  }).join('');
+}
+
+function toMarkdown() {
+  const lines = [`# Vision model comparison`, ``, `- A: ${$('modelA').value}`, `- B: ${$('modelB').value}`, ``, '## Prompt', '', '```', $('prompt').value, '```', ''];
+  for (const img of images) {
+    lines.push(`## ${img.name}`, '');
+    for (const slot of ['A', 'B']) {
+      const r = img.results[slot];
+      if (!r || r.pending) continue;
+      lines.push(`### ${slot} · ${r.model}${img.pick === slot ? ' ✓ better' : ''}`);
+      lines.push(r.error ? `Error: ${r.error}` : `_${r.wall.toFixed(1)}s, ${r.tokens} tokens_\n\n${r.text}`, '');
+    }
+  }
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Wire up
+// ---------------------------------------------------------------------------
+$('prompt').value = localStorage.getItem('cmp.prompt') || DEFAULT_PROMPT;
+$('prompt').oninput = () => localStorage.setItem('cmp.prompt', $('prompt').value);
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+$('file').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+document.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile());
+  if (files.length) addFiles(files);
+});
+$('runBtn').onclick = () => runAll(false);
+$('rerunBtn').onclick = () => runAll(true);
+$('clearBtn').onclick = () => { images = []; render(); setStatus(''); };
+$('copyBtn').onclick = async () => { await navigator.clipboard.writeText(toMarkdown()); setStatus('Copied results as Markdown.', 'ok'); };
+$('rows').addEventListener('click', (e) => {
+  const rm = e.target.closest('[data-remove]');
+  if (rm) { images = images.filter(i => i.id !== rm.dataset.remove); return render(); }
+  const pk = e.target.closest('[data-pick]');
+  if (pk) {
+    const img = images.find(i => i.id === pk.dataset.id);
+    img.pick = img.pick === pk.dataset.pick ? null : pk.dataset.pick;
+    renderRow(img); renderSummary();
+  }
+});
+loadModels().then(render);
+</script>
+</body>
+</html>

@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal Knowledge Graph</title>
+<script src="lib/vis-network.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1e222b; --border: #2a2f3a;
+    --text: #e6e8ee; --muted: #8b93a5; --accent: #6ea8fe; --accent-2: #3d7ee8;
+    --ok: #4cc38a; --warn: #f0b429; --err: #ef5b5b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .app { display: grid; grid-template-columns: 400px 1fr; height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow: hidden; }
+  .scroll { overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 18px; flex: 1; }
+  header { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  header h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+  .models { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  label.small { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px;
+    text-transform: uppercase; letter-spacing: .04em; }
+  select, textarea, input[type=text] {
+    width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 9px; font: inherit; }
+  textarea { resize: vertical; min-height: 110px; }
+  select:focus, textarea:focus, input:focus { outline: none; border-color: var(--accent); }
+  section h2 { font-size: 13px; margin: 0 0 8px; font-weight: 600; color: var(--text); }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  button { background: var(--accent-2); color: #fff; border: 0; border-radius: 6px;
+    padding: 7px 12px; font: inherit; font-weight: 500; cursor: pointer; }
+  button:hover { background: var(--accent); }
+  button:disabled { opacity: .5; cursor: progress; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+  button.ghost:hover { color: var(--text); border-color: var(--muted); }
+  button.danger:hover { color: var(--err); border-color: var(--err); }
+  .status { font-size: 12px; color: var(--muted); min-height: 18px; }
+  .status.err { color: var(--err); } .status.ok { color: var(--ok); }
+  .answer { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px; white-space: pre-wrap; }
+  .answer:empty { display: none; }
+  .hits { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .hits li { font-size: 12px; display: flex; gap: 8px; color: var(--muted); }
+  .hits .score { color: var(--accent); font-variant-numeric: tabular-nums; min-width: 38px; }
+  .hits .kind { font-size: 10px; text-transform: uppercase; border: 1px solid var(--border);
+    border-radius: 4px; padding: 0 4px; height: 16px; line-height: 14px; }
+  .facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .facts li { display: flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 3px 4px; border-radius: 4px; }
+  .facts li:hover { background: var(--panel-2); }
+  .facts .t { flex: 1; }
+  .facts .p { color: var(--accent); }
+  .facts .x { background: none; border: 0; color: var(--muted); padding: 0 4px; cursor: pointer; visibility: hidden; }
+  .facts li:hover .x { visibility: visible; }
+  .facts .x:hover { color: var(--err); }
+  .emb { font-size: 10px; color: var(--ok); }
+  .emb.missing { color: var(--warn); }
+  button.sparkle { background: linear-gradient(135deg, #b08a2e, #f0b429); color: #1a1300; }
+  button.sparkle:hover { background: linear-gradient(135deg, #c99d35, #ffc94a); }
+  .insights { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .insights li label { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 6px;
+    border: 1px dashed #5a4a22; background: rgba(240,180,41,.05); cursor: pointer; font-size: 12.5px; }
+  .insights li label:hover { border-color: #b08a2e; }
+  .insights input { margin-top: 3px; accent-color: #f0b429; }
+  .insights b { font-weight: 600; }
+  .insights .p { color: #d9b45a; }
+  .insights .why { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  .insights .new { font-size: 10px; text-transform: uppercase; color: #f0b429; border: 1px solid #5a4a22; border-radius: 4px; padding: 0 4px; }
+  .facts .spark { font-size: 11px; }
+  .photo-drop { border: 2px dashed var(--border); border-radius: 8px; padding: 14px; text-align: center; color: var(--muted);
+    cursor: pointer; font-size: 12.5px; transition: border-color .15s, background .15s; }
+  .photo-drop.over { border-color: #4cc3c3; background: rgba(76,195,195,.06); color: var(--text); }
+  .photo-drop img { max-width: 100%; max-height: 220px; border-radius: 6px; display: block; margin: 0 auto; }
+  textarea.caption { min-height: 56px; margin-top: 4px; }
+  details.desc { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  details.desc summary { cursor: pointer; }
+  details.desc div { white-space: pre-wrap; background: var(--panel-2); border-radius: 6px; padding: 8px; margin-top: 4px; }
+  .photo-cands li label { border-color: #1f4f4f; background: rgba(76,195,195,.05); }
+  .photo-cands li label:hover { border-color: #4cc3c3; }
+  .photo-cands input { accent-color: #4cc3c3; }
+  .photo-cands .p { color: #6fd6d6; }
+  .hits img { width: 38px; height: 38px; object-fit: cover; border-radius: 4px; flex: none; }
+  main { position: relative; }
+  #graph { position: absolute; inset: 0; }
+  .legend { position: absolute; left: 12px; bottom: 12px; background: rgba(23,26,33,.9);
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px;
+    display: flex; gap: 10px; flex-wrap: wrap; max-width: 70%; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .toolbar { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; }
+  .toolbar button { background: rgba(23,26,33,.9); }
+  .stats { position: absolute; right: 12px; bottom: 12px; font-size: 12px; color: var(--muted); }
+  .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); pointer-events: none; }
+  .k { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .k input { width: 70px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <header>
+      <h1>Personal Knowledge Graph</h1>
+      <div class="models">
+        <div><label class="small" for="chatModel">Extraction / answer model</label><select id="chatModel"></select></div>
+        <div><label class="small" for="embedModel">Embedding model</label><select id="embedModel"></select></div>
+      </div>
+      <div class="status" id="ollamaStatus" style="margin-top:6px">Connecting to Ollama…</div>
+    </header>
+
+    <div class="scroll">
+      <section>
+        <h2>Add knowledge</h2>
+        <textarea id="input" placeholder="e.g. Tim lives in New York, he loves pizza and beer, his wife's name is Anna and they have 2 kids, Michael and Lina."></textarea>
+        <div class="row">
+          <button id="addBtn">Extract &amp; add to graph</button>
+          <span class="status" id="addStatus"></span>
+        </div>
+      </section>
+
+      <section>
+        <h2>Add a photo</h2>
+        <div class="photo-drop" id="photoDrop">
+          <div id="photoEmpty"><b>Drop a photo or screenshot</b>, paste with ⌘V, or click to choose.</div>
+          <img id="photoPreview" alt="" style="display:none">
+          <input type="file" id="photoFile" accept="image/*" hidden>
+        </div>
+        <div id="photoForm" style="display:none">
+          <div class="status" id="photoMeta" style="margin:4px 0"></div>
+          <textarea id="photoCaption" class="caption" placeholder="Caption: who is in it and where, e.g. &quot;Tim and Lina at a Yankees game&quot;. The model can't tell who people are on its own."></textarea>
+          <div class="row">
+            <button id="photoBtn">📷 Describe &amp; suggest facts</button>
+            <label class="k">vision <select id="visionModel" style="width:150px"></select></label>
+            <button class="ghost" id="photoClearBtn">Remove</button>
+          </div>
+        </div>
+        <div class="status" id="photoStatus" style="margin-top:6px"></div>
+        <details class="desc" id="photoDescBox" style="display:none"><summary>What the vision model saw</summary><div id="photoDesc"></div></details>
+        <ul class="insights photo-cands" id="photoCands"></ul>
+        <div class="row" id="addPhotoRow" style="display:none">
+          <button id="addPhotoBtn">Add photo &amp; selected facts</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Ask the graph (RAG)</h2>
+        <input type="text" id="query" placeholder="e.g. What food does Tim like?">
+        <div class="row">
+          <button id="askBtn">Retrieve &amp; answer</button>
+          <label class="k">top-k <input type="text" id="topK" value="6"></label>
+          <span class="status" id="askStatus"></span>
+        </div>
+        <div class="answer" id="answer" style="margin-top:8px"></div>
+        <ul class="hits" id="hits"></ul>
+      </section>
+
+      <section>
+        <h2>Insights</h2>
+        <div class="status" style="margin-bottom:6px">Let the LLM review your graph and suggest connections from general knowledge and logic.</div>
+        <div class="row" style="margin-top:0">
+          <button id="insightBtn" class="sparkle">✨ Suggest insights</button>
+          <button class="ghost" id="travelBtn" title="Work out where places are and who visited where (from photos and 'visited' facts)">🧭 Connect travel</button>
+          <span class="status" id="insightStatus"></span>
+        </div>
+        <ul class="insights" id="insights"></ul>
+        <div class="row" id="addInsightsRow" style="display:none">
+          <button id="addInsightsBtn">Add selected to graph</button>
+          <button class="ghost" id="dismissInsightsBtn">Dismiss</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Facts <span class="status" id="factCount"></span></h2>
+        <ul class="facts" id="facts"></ul>
+        <div class="row">
+          <button class="ghost" id="reembedBtn" title="Embed every entry again with the selected embedding model">Re-embed all</button>
+          <button class="ghost danger" id="clearBtn">Clear graph</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <main>
+    <div id="graph"></div>
+    <div class="empty" id="empty">Add some text to start building your graph.</div>
+    <div class="toolbar">
+      <button class="ghost" id="fitBtn">Fit</button>
+      <button class="ghost" id="layoutBtn" title="Re-run the automatic layout on all nodes">Re-layout</button>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="stats" id="stats"></div>
+  </main>
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+const DEFAULT_CHAT = 'llama3.1:8b';
+const DEFAULT_EMBED = 'nomic-embed-text';
+const TYPES = {
+  person:       '#6ea8fe',
+  place:        '#4cc38a',
+  organization: '#c792ea',
+  food:         '#f0b429',
+  thing:        '#f78c6c',
+  concept:      '#89ddff',
+  event:        '#ff6b9a',
+  other:        '#8b93a5',
+  photo:        '#4cc3c3',
+};
+const DEFAULT_VISION = 'qwen2.5vl:7b';
+// Types the LLM may assign; "photo" is only ever created by the app itself.
+const ENTITY_TYPES = Object.keys(TYPES).filter(t => t !== 'photo');
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const normKey = (s) => String(s).trim().replace(/\s+/g, ' ').toLowerCase();
+const prettyPred = (p) => String(p).replace(/_/g, ' ').trim();
+// "nomic-embed-text" and "nomic-embed-text:latest" are the same model.
+const modelKey = (m) => String(m || '').replace(/:latest$/, '');
+// Place abbreviations are expanded in code so they never depend on the model.
+const PLACE_ALIASES = {
+  AL:'Alabama', AK:'Alaska', AZ:'Arizona', AR:'Arkansas', CA:'California', CO:'Colorado', CT:'Connecticut',
+  DE:'Delaware', FL:'Florida', GA:'Georgia', HI:'Hawaii', ID:'Idaho', IL:'Illinois', IN:'Indiana', IA:'Iowa',
+  KS:'Kansas', KY:'Kentucky', LA:'Louisiana', ME:'Maine', MD:'Maryland', MA:'Massachusetts', MI:'Michigan',
+  MN:'Minnesota', MS:'Mississippi', MO:'Missouri', MT:'Montana', NE:'Nebraska', NV:'Nevada', NH:'New Hampshire',
+  NJ:'New Jersey', NM:'New Mexico', NY:'New York State', NC:'North Carolina', ND:'North Dakota', OH:'Ohio',
+  OK:'Oklahoma', OR:'Oregon', PA:'Pennsylvania', RI:'Rhode Island', SC:'South Carolina', SD:'South Dakota',
+  TN:'Tennessee', TX:'Texas', UT:'Utah', VT:'Vermont', VA:'Virginia', WA:'Washington', WV:'West Virginia',
+  WI:'Wisconsin', WY:'Wyoming', DC:'Washington, D.C.',
+  NYC:'New York', SF:'San Francisco', USA:'United States', US:'United States', UK:'United Kingdom', UAE:'United Arab Emirates',
+};
+// Only all-caps matches ("CT", "U.S.A."), so names like "Al" or "Or" are left alone.
+const expandPlace = (s) => {
+  const t = String(s).trim().replace(/\./g, '');
+  return (t === t.toUpperCase() && PLACE_ALIASES[t]) || s;
+};
+// "pizza" -> "Pizza"; leaves mixed-case names like "iPhone" or "CT" alone.
+const tidyLabel = (s) => { const t = String(s).trim().replace(/\s+/g, ' '); return t === t.toLowerCase() ? t.replace(/\b\w/g, c => c.toUpperCase()) : t; };
+
+// ---------------------------------------------------------------------------
+// Store (persisted to graph.json via server.py)
+// ---------------------------------------------------------------------------
+let store = { version: 1, entities: {}, triples: [], sources: [], positions: {} };
+
+async function loadStore() {
+  const r = await fetch('/api/graph');
+  if (!r.ok) throw new Error('Could not load graph.json');
+  const data = await r.json();
+  store = Object.assign({ version: 1, entities: {}, triples: [], sources: [], positions: {} }, data);
+  // Photos added by an earlier version had "📷 " in their label; the thumbnail already says it's a photo.
+  for (const e of Object.values(store.entities)) if (e.type === 'photo' && e.label.startsWith('📷 ')) e.label = e.label.slice(3);
+}
+
+let saveChain = Promise.resolve();
+function saveStore() {
+  // serialize saves so writes never interleave
+  saveChain = saveChain.then(() => fetch('/api/graph', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(store),
+  })).catch(e => console.error('save failed', e));
+  return saveChain;
+}
+let posTimer = null;
+function savePositionsSoon() {
+  clearTimeout(posTimer);
+  posTimer = setTimeout(() => { store.positions = network.getPositions(); saveStore(); }, 400);
+}
+
+// ---------------------------------------------------------------------------
+// Ollama (proxied through server.py at /ollama/*)
+// ---------------------------------------------------------------------------
+async function ollama(path, body) {
+  const r = await fetch('/ollama' + path, body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  } : undefined);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Ollama ${path} failed (${r.status})`);
+  return data;
+}
+
+async function loadModels() {
+  const st = $('ollamaStatus');
+  try {
+    const { models = [] } = await ollama('/api/tags');
+    const names = models.map(m => m.name);
+    const isEmbed = (n) => /embed|minilm|bge|e5|gte|arctic/i.test(n);
+    fillSelect($('chatModel'), names.filter(n => !isEmbed(n)), DEFAULT_CHAT, 'chatModel');
+    fillSelect($('embedModel'), names.filter(isEmbed), DEFAULT_EMBED, 'embedModel');
+    const isVision = (n) => /vl|vision|llava|internvl|gemma3|minicpm|moondream/i.test(n);
+    fillSelect($('visionModel'), names.filter(isVision), DEFAULT_VISION, 'visionModel');
+    const missing = [];
+    if (!names.some(n => !isEmbed(n))) missing.push(DEFAULT_CHAT);
+    if (!names.some(isEmbed)) missing.push(DEFAULT_EMBED);
+    if (missing.length) {
+      st.className = 'status err';
+      st.textContent = `Ollama connected, but no model found. Run: ollama pull ${missing.join(' && ollama pull ')}`;
+    } else {
+      st.className = 'status ok';
+      st.textContent = `Ollama connected · ${names.length} model(s)`;
+    }
+  } catch (e) {
+    st.className = 'status err';
+    st.textContent = 'Ollama not reachable: ' + e.message;
+  }
+}
+
+function fillSelect(sel, names, preferred, key) {
+  const saved = localStorage.getItem('pkg.' + key);
+  const list = names.length ? names : [preferred];
+  sel.innerHTML = list.map(n => `<option>${esc(n)}</option>`).join('');
+  const pick = [saved, preferred, preferred + ':latest'].find(n => n && list.includes(n)) || list[0];
+  sel.value = pick;
+  sel.onchange = () => localStorage.setItem('pkg.' + key, sel.value);
+}
+
+// nomic-embed-text expects task prefixes; other models get plain text.
+function embedPrefix(model, kind) {
+  if (/nomic/i.test(model)) return kind === 'query' ? 'search_query: ' : 'search_document: ';
+  return '';
+}
+
+async function embed(texts, kind = 'doc') {
+  const model = $('embedModel').value;
+  const pre = embedPrefix(model, kind);
+  const { embeddings } = await ollama('/api/embed', { model, input: texts.map(t => pre + t) });
+  return { model, vectors: embeddings };
+}
+
+// ---------------------------------------------------------------------------
+// Triple extraction
+// ---------------------------------------------------------------------------
+const EXTRACT_SCHEMA = {
+  type: 'object',
+  properties: {
+    entities: { type: 'array', items: { type: 'object',
+      properties: { name: { type: 'string' }, type: { type: 'string', enum: ENTITY_TYPES } },
+      required: ['name', 'type'] } },
+    triples: { type: 'array', items: { type: 'object',
+      properties: { subject: { type: 'string' }, predicate: { type: 'string' }, object: { type: 'string' } },
+      required: ['subject', 'predicate', 'object'] } },
+  },
+  required: ['entities', 'triples'],
+};
+
+const EXTRACT_SYSTEM = `You convert text into a knowledge graph made of (subject, predicate, object) triples.
+
+Rules:
+- Resolve pronouns and references ("he", "she", "they", "his wife", "the kids") to the named entity they refer to.
+- Each entity is one distinct real-world thing: a person, place, organization, food, thing, concept or event.
+- Use canonical names. Proper nouns as written ("New York"); common nouns in Title Case singular ("Pizza", "Beer").
+- Split lists into separate triples: "loves pizza and beer" -> (Tim, loves, Pizza), (Tim, loves, Beer).
+- Capture relationships that the text clearly states or directly implies. Example: "his wife's name is Anna and they have 2 kids, Michael and Lina" ->
+  (Tim, married_to, Anna), (Tim, parent_of, Michael), (Tim, parent_of, Lina), (Anna, parent_of, Michael), (Anna, parent_of, Lina).
+- Do NOT create entities for counts or vague groups ("2 kids", "they"); express them through the individual entities.
+- Predicates are short lowercase snake_case verb phrases read from subject to object: lives_in, loves, married_to, parent_of, works_at, works_in, born_in, located_in.
+- Use the verb the text actually uses. "works in Austin" -> works_in, "grew up in" -> grew_up_in, "studied in" -> studied_in. Only use lives_in when the text says someone lives somewhere.
+- Places inside other places: "City, State" or "City, Country" is ONE location plus a containment fact. Link the person only to the most specific place, then add (City, located_in, State).
+  Example: "Anna works in Austin, TX, at Dell" ->
+  (Anna, works_in, Austin), (Anna, works_at, Dell), (Austin, located_in, Texas).
+  Example: "Dana was born in Denver, CO" -> (Dana, born_in, Denver), (Denver, located_in, Colorado).
+  Never produce both (Anna, works_in, Austin) and (Anna, works_in, Texas).
+  Whenever a state, region or country follows a city, you MUST output the (City, located_in, ...) fact; do not drop it.
+- Write abbreviations of places out in full: "CT" -> "Connecticut", "NYC" -> "New York", "SF" -> "San Francisco", "UK" -> "United Kingdom".
+- Do not invent facts that are not supported by the text.
+- If an entity matches one in the "Known entities" list, reuse that exact name.
+- Every subject and object in triples must also appear in entities.`;
+
+async function extractTriples(text, extraRules = '') {
+  const known = Object.values(store.entities).filter(e => e.type !== 'photo').map(e => e.label);
+  const res = await ollama('/api/chat', {
+    model: $('chatModel').value,
+    stream: false,
+    format: EXTRACT_SCHEMA,
+    options: { temperature: 0 },
+    messages: [
+      { role: 'system', content: EXTRACT_SYSTEM + extraRules },
+      { role: 'user', content: `Known entities: ${known.length ? known.join(', ') : '(none yet)'}\n\nText:\n${text}` },
+    ],
+  });
+  let parsed;
+  try { parsed = JSON.parse(res.message.content); }
+  catch { throw new Error('Model did not return valid JSON'); }
+  return parsed;
+}
+
+// Safety net for "City, ST" in the source text: if the model tagged City as a place
+// but forgot (City, located_in, State), add it. Only known abbreviations are used,
+// so "Tim, Anna and the kids" can never match.
+function addMissingContainment(parsed, text) {
+  const places = new Map((parsed.entities || []).filter(e => e && e.type === 'place').map(e => [normKey(e.name), e.name]));
+  const contained = new Set((parsed.triples || []).filter(t => normKey(t.predicate) === 'located_in').map(t => normKey(t.subject)));
+  const re = /([A-Z][\w.'-]*(?:\s+[A-Z][\w.'-]*)*),\s*([A-Z]{2,3})\b/g;
+  for (const [, city, abbr] of text.matchAll(re)) {
+    const region = PLACE_ALIASES[abbr];
+    const key = normKey(city);
+    if (!region || !places.has(key) || contained.has(key)) continue;
+    parsed.triples.push({ subject: places.get(key), predicate: 'located_in', object: region });
+    parsed.entities.push({ name: region, type: 'place' });
+    contained.add(key);
+  }
+}
+
+// Merge extracted entities/triples into the store; returns what was new.
+function mergeExtraction(parsed, sourceId, text = '') {
+  parsed.entities = parsed.entities || []; parsed.triples = parsed.triples || [];
+  if (text) addMissingContainment(parsed, text);
+  const typeOf = {};
+  for (const e of parsed.entities || []) {
+    if (e && e.name) typeOf[normKey(expandPlace(e.name))] = TYPES[e.type] ? e.type : 'other';
+  }
+  const ensureEntity = (rawName) => {
+    const name = expandPlace(rawName);
+    const key = normKey(name);
+    if (!key) return null;
+    if (!store.entities[key]) {
+      store.entities[key] = { id: key, label: tidyLabel(name), type: typeOf[key] || 'other' };
+      newEntities.push(key);
+    } else if (store.entities[key].type === 'other' && typeOf[key] && typeOf[key] !== 'other') {
+      store.entities[key].type = typeOf[key];
+    }
+    // You mentioned it yourself, so it is no longer only an inferred entity.
+    delete store.entities[key].inferred;
+    return key;
+  };
+
+  const newEntities = [];
+  const newTriples = [];
+  const existing = new Set(store.triples.map(t => `${t.s}|${t.p}|${t.o}`));
+
+  for (const t of parsed.triples || []) {
+    if (!t || !t.subject || !t.predicate || !t.object) continue;
+    const s = ensureEntity(t.subject);
+    const o = ensureEntity(t.object);
+    const p = normKey(t.predicate).replace(/\s+/g, '_');
+    if (!s || !o || !p || s === o) continue;
+    const sig = `${s}|${p}|${o}`;
+    if (existing.has(sig)) continue;
+    existing.add(sig);
+    const triple = {
+      id: uid(), s, p, o, sourceId,
+      sentence: `${store.entities[s].label} ${prettyPred(p)} ${store.entities[o].label}`,
+      created: new Date().toISOString(),
+    };
+    store.triples.push(triple);
+    newTriples.push(triple);
+  }
+  // Entities mentioned without any triple still become nodes.
+  for (const e of parsed.entities || []) if (e && e.name) ensureEntity(e.name);
+  return { newEntities, newTriples };
+}
+
+async function addText() {
+  const text = $('input').value.trim();
+  if (!text) return;
+  const btn = $('addBtn'), st = $('addStatus');
+  btn.disabled = true; st.className = 'status';
+  try {
+    st.textContent = 'Extracting triples…';
+    const parsed = await extractTriples(text);
+
+    const source = { id: uid(), text, created: new Date().toISOString() };
+    const { newEntities, newTriples } = mergeExtraction(parsed, source.id, text);
+    if (!newTriples.length && !newEntities.length) {
+      st.textContent = 'Nothing new found in that text.'; return;
+    }
+    store.sources.push(source);
+
+    st.textContent = `Embedding ${newTriples.length + 1} entr${newTriples.length ? 'ies' : 'y'}…`;
+    try {
+      const items = [...newTriples, source];
+      const { model, vectors } = await embed(items.map(it => it.sentence || it.text));
+      items.forEach((it, i) => { it.embedding = vectors[i]; it.embedModel = model; });
+    } catch (e) {
+      st.className = 'status err';
+      st.textContent = 'Added, but embedding failed: ' + e.message + ' (use "Re-embed all" later)';
+    }
+
+    addToGraph(newEntities, newTriples);
+    await saveStore();
+    renderFacts();
+    if (!st.classList.contains('err')) {
+      st.className = 'status ok';
+      st.textContent = `Added ${newEntities.length} entit${newEntities.length === 1 ? 'y' : 'ies'}, ${newTriples.length} relationship(s).`;
+    }
+    $('input').value = '';
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Photos: describe with a vision model -> extract facts -> review -> add
+// ---------------------------------------------------------------------------
+let photo = null; // { id, url (data URL), b64, name, takenOn, description, cands, photoKey }
+
+// Read the "date taken" from a JPEG's EXIF block (DateTimeOriginal, else DateTime). No library needed.
+function exifDate(buf) {
+  const v = new DataView(buf);
+  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
+  let off = 2;
+  while (off + 4 < v.byteLength) {
+    const marker = v.getUint16(off), len = v.getUint16(off + 2);
+    if (marker === 0xFFE1 && v.getUint32(off + 4) === 0x45786966) { // "Exif"
+      const tiff = off + 10, le = v.getUint16(tiff) === 0x4949;
+      const u16 = (o) => v.getUint16(o, le), u32 = (o) => v.getUint32(o, le);
+      const readIfd = (ifd) => {
+        const out = {}, n = u16(ifd);
+        for (let i = 0; i < n; i++) {
+          const e = ifd + 2 + i * 12, tag = u16(e), count = u32(e + 4);
+          if (tag === 0x8769) out.exif = tiff + u32(e + 8);
+          if ((tag === 0x9003 || tag === 0x0132) && count >= 19) {
+            const p = tiff + u32(e + 8);
+            out[tag] = String.fromCharCode(...new Uint8Array(buf, p, 19));
+          }
+        }
+        return out;
+      };
+      try {
+        const ifd0 = readIfd(tiff + u32(tiff + 4));
+        const sub = ifd0.exif ? readIfd(ifd0.exif) : {};
+        const raw = sub[0x9003] || ifd0[0x0132];
+        const m = raw && raw.match(/^(\d{4}):(\d{2}):(\d{2})/);
+        return m && m[1] !== '0000' ? `${m[1]}-${m[2]}-${m[3]}` : null;
+      } catch { return null; }
+    }
+    if ((marker & 0xFF00) !== 0xFF00) break;
+    off += 2 + len;
+  }
+  return null;
+}
+
+async function loadPhoto(file) {
+  if (!file) return;
+  const st = $('photoStatus'); st.className = 'status';
+  let bmp;
+  try { bmp = await createImageBitmap(file); }
+  catch {
+    st.className = 'status err';
+    st.textContent = /\.hei[cf]$/i.test(file.name) ? "HEIC photos aren't supported by this browser; export as JPEG first." : `Couldn't read ${file.name}.`;
+    return;
+  }
+  const takenOn = exifDate(await file.arrayBuffer());
+  const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const url = c.toDataURL('image/jpeg', 0.88);
+  photo = { id: uid().replace(/[^a-z0-9]/g, ''), url, b64: url.split(',')[1], name: file.name || 'pasted image', takenOn };
+  $('photoPreview').src = url; $('photoPreview').style.display = 'block'; $('photoEmpty').style.display = 'none';
+  $('photoForm').style.display = 'block';
+  $('photoMeta').textContent = `${photo.name}${takenOn ? ' · taken ' + takenOn : ''}`;
+  resetPhotoResults();
+  st.textContent = 'Add a caption (optional but recommended), then describe.';
+  $('photoCaption').focus();
+}
+
+function resetPhotoResults() {
+  $('photoCands').innerHTML = ''; $('addPhotoRow').style.display = 'none';
+  $('photoDescBox').style.display = 'none'; $('photoDesc').textContent = '';
+}
+function clearPhoto() {
+  photo = null; resetPhotoResults();
+  $('photoPreview').style.display = 'none'; $('photoEmpty').style.display = 'block';
+  $('photoForm').style.display = 'none'; $('photoCaption').value = ''; $('photoStatus').textContent = '';
+}
+
+const DESCRIBE_PROMPT = `Describe this image so the details can be added to a personal knowledge graph.
+Cover, as plain sentences:
+- People: how many, what they are doing, clothing or items that identify a team, brand or place.
+- Objects and food that stand out.
+- Setting: indoors/outdoors, type of place, and the specific place if a sign, landmark or text makes it clear.
+- Any readable text (signs, screens, labels, jerseys, menus), quoted exactly.
+- If it is a screenshot: which app or website it is, and the main information shown.
+  A location shown inside an app or website (delivery address, "Deliver to", weather city, map pin, account region)
+  is a setting on the screen, NOT where the image was taken. Report it as "the page shows a delivery location of …".
+Only state what is visible. Say "unclear" rather than guessing.`;
+
+const PHOTO_RULES = `
+
+This text describes a PHOTO. It has three parts: the user's caption, the date taken, and a description written by a vision model.
+Extra rules for photos:
+- Facts about the photo itself use the exact subject name "PHOTO":
+  (PHOTO, depicts, <each named person or notable thing visible>), and (PHOTO, taken_at, <place or landmark>)
+  whenever the caption or description identifies where it was taken.
+- When the caption names a person and the photo shows them at a recognisable place or landmark,
+  also add (Person, visited, Place), e.g. "Tim at the Statue of Liberty" -> (Tim, visited, Statue of Liberty).
+- Trust the caption for who is who. Only use a person's name if the caption names them; never invent names.
+- From the description, keep only details that say something lasting about a person or place
+  (a team, brand, landmark, activity or food), e.g. "Lina wears a New York Yankees cap" -> (Lina, fan_of, New York Yankees).
+- Skip generic visual details (colours, weather, "a table", "a person smiling").
+- Do not create an entity for the date.
+- Screenshots have no physical location: never output (PHOTO, taken_at, ...) for a screenshot.
+  Locations that appear inside an app or website (delivery address, "Deliver to", weather city, map pin, account region)
+  are not where the photo was taken and not facts about places visited; skip them.`;
+
+async function describePhoto() {
+  if (!photo) return;
+  const btn = $('photoBtn'), st = $('photoStatus');
+  const caption = $('photoCaption').value.trim();
+  btn.disabled = true; st.className = 'status'; resetPhotoResults();
+  try {
+    const vModel = $('visionModel').value;
+    st.textContent = `Looking at the photo with ${vModel}… (often 20–40 s)`;
+    const prompt = DESCRIBE_PROMPT + (caption ? `\n\nThe owner's caption for this photo: "${caption}". Use the names from it when it is clear who is who.` : '');
+    const vres = await ollama('/api/chat', {
+      model: vModel, stream: false, keep_alive: '10m',
+      options: { temperature: 0, num_predict: 1024, repeat_penalty: 1.1 },
+      messages: [{ role: 'user', content: prompt, images: [photo.b64] }],
+    });
+    photo.description = (vres.message?.content || '').trim();
+    photo.caption = caption;
+    $('photoDesc').textContent = photo.description; $('photoDescBox').style.display = 'block';
+
+    st.textContent = 'Turning the description into facts…';
+    photo.text = [caption && `Caption: ${caption}`, photo.takenOn && `Taken on: ${photo.takenOn}`, `Description: ${photo.description}`]
+      .filter(Boolean).join('\n');
+    const parsed = await extractTriples(photo.text, PHOTO_RULES);
+
+    // Show every candidate for review; "PHOTO" is shown as this photo.
+    const isPhoto = (n) => normKey(n) === 'photo' || normKey(n) === 'the photo';
+    const existing = new Set(store.triples.map(t => `${t.s}|${t.p}|${t.o}`));
+    const seen = new Set();
+    photo.parsed = parsed;
+    photo.cands = (parsed.triples || []).filter(t => t && t.subject && t.predicate && t.object).map(t => ({
+      subject: isPhoto(t.subject) ? 'PHOTO' : t.subject, predicate: t.predicate, object: isPhoto(t.object) ? 'PHOTO' : t.object,
+    })).filter(t => {
+      const sig = `${normKey(expandPlace(t.subject))}|${normKey(t.predicate).replace(/\s+/g, '_')}|${normKey(expandPlace(t.object))}`;
+      const ok = !existing.has(sig) && !seen.has(sig) && normKey(t.subject) !== normKey(t.object);
+      seen.add(sig); return ok;
+    });
+
+    // Derive (Person, visited, Place) from "photo depicts Person" + "photo taken at Place".
+    const typeOf = (n) => store.entities[normKey(expandPlace(n))]?.type
+      || (parsed.entities || []).find(e => e && normKey(e.name) === normKey(n))?.type;
+    const pred = (t) => normKey(t.predicate).replace(/\s+/g, '_');
+    const people = photo.cands.filter(t => t.subject === 'PHOTO' && pred(t) === 'depicts' && typeOf(t.object) === 'person').map(t => t.object);
+    const places = photo.cands.filter(t => t.subject === 'PHOTO' && pred(t) === 'taken_at').map(t => t.object);
+    for (const who of people) for (const where of places) {
+      const sig = `${normKey(who)}|visited|${normKey(expandPlace(where))}`;
+      if (!existing.has(sig) && !seen.has(sig)) { seen.add(sig); photo.cands.push({ subject: who, predicate: 'visited', object: where }); }
+    }
+
+    const label = (n) => n === 'PHOTO' ? '📷 this photo' : (store.entities[normKey(expandPlace(n))]?.label ?? tidyLabel(expandPlace(n)));
+    $('photoCands').innerHTML = photo.cands.map((t, n) => {
+      const fresh = [t.subject, t.object].some(x => x !== 'PHOTO' && !store.entities[normKey(expandPlace(x))]);
+      return `<li><label><input type="checkbox" data-n="${n}" checked>
+        <span><b>${esc(label(t.subject))}</b> <span class="p">${esc(prettyPred(normKey(t.predicate).replace(/\s+/g, '_')))}</span> <b>${esc(label(t.object))}</b>${fresh ? ' <span class="new">new</span>' : ''}</span></label></li>`;
+    }).join('');
+    $('addPhotoRow').style.display = 'flex';
+    st.className = 'status ok';
+    st.textContent = photo.cands.length
+      ? `${photo.cands.length} suggested fact(s). Untick any that are wrong, then add.`
+      : 'No facts found, but you can still add the photo itself.';
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally { btn.disabled = false; }
+}
+
+async function addPhotoToGraph() {
+  if (!photo || !photo.description) return;
+  const btn = $('addPhotoBtn'), st = $('photoStatus');
+  btn.disabled = true; st.className = 'status';
+  try {
+    st.textContent = 'Saving photo…';
+    const up = await fetch('/api/photos', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: photo.id, data: photo.b64 }) });
+    const upData = await up.json().catch(() => ({}));
+    if (!up.ok) throw new Error(upData.error || 'Photo upload failed');
+
+    // The photo node. Its key is unique, so two photos with the same caption never merge.
+    const photoKey = 'photo:' + photo.id;
+    const short = photo.caption ? photo.caption.slice(0, 32) + (photo.caption.length > 32 ? '…' : '') : (photo.takenOn || 'Photo');
+    store.entities[photoKey] = { id: photoKey, label: short, type: 'photo', photo: upData.url,
+      takenOn: photo.takenOn || null, caption: photo.caption || '', description: photo.description };
+    const newEntities = [photoKey];
+
+    const chosen = [...$('photoCands').querySelectorAll('input:checked')].map(c => photo.cands[+c.dataset.n]);
+    const parsed = {
+      entities: (photo.parsed.entities || []).filter(e => e && e.name && normKey(e.name) !== 'photo'),
+      triples: chosen.map(t => ({ subject: t.subject === 'PHOTO' ? photoKey : t.subject, predicate: t.predicate,
+        object: t.object === 'PHOTO' ? photoKey : t.object })),
+    };
+    // Only keep entities that appear in a chosen fact.
+    const used = new Set(parsed.triples.flatMap(t => [normKey(expandPlace(t.subject)), normKey(expandPlace(t.object))]));
+    parsed.entities = parsed.entities.filter(e => used.has(normKey(expandPlace(e.name))));
+
+    const source = { id: uid(), kind: 'photo', photo: upData.url, photoKey, text: photo.text, created: new Date().toISOString() };
+    const merged = mergeExtraction(parsed, source.id, photo.text);
+    // Readable sentences for retrieval: 'Photo "Tim at the Statue of Liberty" depicts Tim'.
+    const photoName = `Photo "${photo.caption || photo.takenOn || 'untitled'}"${photo.takenOn && photo.caption ? ` (taken ${photo.takenOn})` : ''}`;
+    merged.newTriples.forEach(t => {
+      t.fromPhoto = true;
+      if (t.s === photoKey) t.sentence = `${photoName} ${prettyPred(t.p)} ${store.entities[t.o].label}`;
+      if (t.o === photoKey) t.sentence = `${store.entities[t.s].label} ${prettyPred(t.p)} ${photoName}`;
+    });
+    store.sources.push(source);
+    newEntities.push(...merged.newEntities.filter(k => k !== photoKey));
+
+    st.textContent = 'Embedding…';
+    try {
+      const items = [...merged.newTriples, source];
+      const { model, vectors } = await embed(items.map(it => it.sentence || it.text));
+      items.forEach((it, i) => { it.embedding = vectors[i]; it.embedModel = model; });
+    } catch (e) { console.warn('embedding photo facts failed', e); }
+
+    addToGraph(newEntities, merged.newTriples);
+    await saveStore(); renderFacts();
+    const n = merged.newTriples.length;
+    clearPhoto();
+    st.className = 'status ok'; st.textContent = `📷 Photo added with ${n} fact(s). Connecting travel…`;
+    network.selectNodes([photoKey]); network.focus(photoKey, { scale: 1, animation: true });
+    // Work out where the photo's places are and who visited where (shows its result under Insights).
+    await connectTravel();
+    st.textContent = `📷 Photo added with ${n} fact(s). ${$('insightStatus').textContent}`;
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally { btn.disabled = false; }
+}
+
+// ---------------------------------------------------------------------------
+// Graph (vis-network)
+// ---------------------------------------------------------------------------
+const nodes = new vis.DataSet();
+const edges = new vis.DataSet();
+let network;
+
+function nodeFor(e) {
+  const color = TYPES[e.type] || TYPES.other;
+  const pos = store.positions[e.id];
+  if (e.type === 'photo') {
+    return {
+      id: e.id, label: e.label, shape: 'circularImage', image: e.photo, size: 30, borderWidth: 3,
+      title: [e.caption || 'Photo', e.takenOn && `Taken ${e.takenOn}`].filter(Boolean).join('\n'),
+      color: { border: color, background: '#171a21', highlight: { border: '#fff', background: '#171a21' }, hover: { border: '#fff', background: '#171a21' } },
+      shapeProperties: { borderDashes: false },
+      ...(pos ? { x: pos.x, y: pos.y } : {}),
+    };
+  }
+  return {
+    shape: 'dot', size: 16, borderWidth: 2, image: undefined,
+    id: e.id, label: e.label, title: `${e.label} (${e.type}${e.inferred ? ', inferred' : ''})`,
+    color: e.inferred
+      ? { background: '#171a21', border: color, highlight: { background: color, border: '#fff' }, hover: { background: '#171a21', border: '#fff' } }
+      : { background: color, border: color, highlight: { background: '#fff', border: color }, hover: { background: color, border: '#fff' } },
+    shapeProperties: { borderDashes: e.inferred ? [4, 3] : false },
+    ...(pos ? { x: pos.x, y: pos.y } : {}),
+  };
+}
+function edgeFor(t) {
+  const base = { id: t.id, from: t.s, to: t.o, label: prettyPred(t.p), title: t.sentence };
+  if (t.fromPhoto) return { ...base, title: `📷 From a photo: ${t.sentence}`, dashes: [2, 3],
+    color: { color: '#2f8f8f', highlight: '#4cc3c3', hover: '#4cc3c3' }, font: { color: '#6fd6d6' } };
+  if (!t.inferred) return { ...base, dashes: false, color: { color: '#4a5263', highlight: '#6ea8fe', hover: '#8b93a5' }, font: { color: '#aab2c5' } };
+  return { ...base, title: `✨ Inferred: ${t.sentence}${t.reason ? '\n' + t.reason : ''}`,
+    dashes: [6, 4], color: { color: '#b08a2e', highlight: '#f0b429', hover: '#f0b429' }, font: { color: '#d9b45a' } };
+}
+
+function initGraph() {
+  nodes.add(Object.values(store.entities).map(nodeFor));
+  edges.add(store.triples.map(edgeFor));
+  const hasLayout = Object.keys(store.positions).length > 0;
+
+  network = new vis.Network($('graph'), { nodes, edges }, {
+    nodes: {
+      shape: 'dot', size: 16, borderWidth: 2,
+      font: { color: '#e6e8ee', size: 14, strokeWidth: 3, strokeColor: '#0f1115' },
+    },
+    edges: {
+      arrows: { to: { enabled: true, scaleFactor: 0.6 } },
+      color: { color: '#4a5263', highlight: '#6ea8fe', hover: '#8b93a5' },
+      font: { color: '#aab2c5', size: 11, strokeWidth: 3, strokeColor: '#0f1115', align: 'middle' },
+      smooth: { enabled: true, type: 'continuous', roundness: 0.2 },
+      width: 1.5, selectionWidth: 1.5,
+    },
+    physics: {
+      enabled: !hasLayout,
+      solver: 'forceAtlas2Based',
+      forceAtlas2Based: { gravitationalConstant: -60, springLength: 140, springConstant: 0.05, avoidOverlap: 0.6 },
+      stabilization: { iterations: 300 },
+    },
+    interaction: { hover: true, dragNodes: true, dragView: true, zoomView: true, multiselect: true, tooltipDelay: 150 },
+  });
+
+  // Physics is only used to lay out new nodes. Once settled it is switched off,
+  // so dragging a node moves just that node and its edges simply stretch.
+  // Stop as soon as the fixed number of layout steps is done, without waiting for the
+  // graph to come fully to rest (which can take many seconds).
+  network.on('stabilizationIterationsDone', () => { if (relayoutActive) finishLayout(); });
+  network.on('stabilized', () => { if (relayoutActive) finishLayout(); });
+  if (!hasLayout && nodes.length) { relayoutActive = true; }
+  // Grabbing a node always switches physics off first, so only that node moves and
+  // its neighbours stay anchored where they are.
+  network.on('dragStart', (p) => { if (p.nodes.length && (relayoutActive || network.physics.options.enabled)) finishLayout(); });
+  network.on('dragEnd', (p) => { if (p.nodes.length) savePositionsSoon(); });
+  updateChrome();
+}
+
+let relayoutActive = false;
+let layoutTimer = null;
+function finishLayout() {
+  clearTimeout(layoutTimer);
+  relayoutActive = false;
+  network.setOptions({ physics: { enabled: false } });
+  nodes.update(nodes.getIds().map(id => ({ id, fixed: false })));
+  store.positions = network.getPositions();
+  saveStore();
+}
+
+// Lay out only the new nodes: existing nodes are pinned while physics runs.
+function runLayout({ pinExisting }) {
+  if (pinExisting) {
+    const newSet = new Set(pinExisting);
+    nodes.update(nodes.getIds().map(id => ({ id, fixed: !newSet.has(id) })));
+  }
+  relayoutActive = true;
+  network.setOptions({ physics: { enabled: true } });
+  network.stabilize(250);
+  // Hard cap: physics never stays on longer than this.
+  clearTimeout(layoutTimer);
+  layoutTimer = setTimeout(() => { if (relayoutActive) finishLayout(); }, 3000);
+}
+
+function addToGraph(newEntityKeys, newTriples) {
+  // Seed each new node next to a neighbour that already has a position.
+  const pos = network.getPositions();
+  const seeded = newEntityKeys.map(key => {
+    const n = nodeFor(store.entities[key]);
+    const t = newTriples.find(t => (t.s === key && pos[t.o]) || (t.o === key && pos[t.s]));
+    const anchor = t ? pos[t.s === key ? t.o : t.s] : null;
+    const center = anchor || network.getViewPosition();
+    const a = Math.random() * Math.PI * 2;
+    n.x = center.x + Math.cos(a) * 120; n.y = center.y + Math.sin(a) * 120;
+    return n;
+  });
+  // Refresh existing node types (they may have gained a better type).
+  nodes.update(Object.values(store.entities).filter(e => !newEntityKeys.includes(e.id) && nodes.get(e.id)).map(e => {
+    const n = nodeFor(e); delete n.x; delete n.y; return n;
+  }));
+  nodes.add(seeded);
+  edges.add(newTriples.map(edgeFor));
+  updateChrome();
+  if (seeded.length) runLayout({ pinExisting: newEntityKeys });
+}
+
+function removeTriple(id) {
+  store.triples = store.triples.filter(t => t.id !== id);
+  edges.remove(id);
+  // Drop entities that no longer take part in any relationship.
+  const used = new Set(store.triples.flatMap(t => [t.s, t.o]));
+  for (const key of Object.keys(store.entities)) {
+    if (!used.has(key)) { delete store.entities[key]; delete store.positions[key]; nodes.remove(key); }
+  }
+  // Drop sources that no longer back any triple.
+  const usedSources = new Set(store.triples.map(t => t.sourceId));
+  store.sources = store.sources.filter(s => usedSources.has(s.id));
+  saveStore(); renderFacts(); updateChrome();
+}
+
+function updateChrome() {
+  $('empty').style.display = nodes.length ? 'none' : 'flex';
+  $('stats').textContent = `${nodes.length} entities · ${edges.length} relationships`;
+  const usedTypes = new Set(Object.values(store.entities).map(e => e.type));
+  $('legend').style.display = usedTypes.size ? 'flex' : 'none';
+  $('legend').innerHTML = [...usedTypes].map(t => `<span><i style="background:${TYPES[t] || TYPES.other}"></i>${esc(t)}</span>`).join('')
+    + (store.triples.some(t => t.inferred) ? `<span><i style="width:16px;height:0;border-radius:0;border-top:2px dashed #b08a2e"></i>✨ inferred</span>` : '')
+    + (store.triples.some(t => t.fromPhoto) ? `<span><i style="width:16px;height:0;border-radius:0;border-top:2px dotted #4cc3c3"></i>📷 from photo</span>` : '');
+}
+
+function renderFacts() {
+  const list = $('facts');
+  const embedded = store.triples.filter(t => t.embedding).length;
+  $('factCount').textContent = store.triples.length ? `· ${store.triples.length} (${embedded} embedded)` : '';
+  list.innerHTML = store.triples.slice().reverse().map(t => {
+    const s = store.entities[t.s]?.label ?? t.s, o = store.entities[t.o]?.label ?? t.o;
+    return `<li data-id="${t.id}">
+      <span class="t">${t.fromPhoto ? '<span class="spark" title="From a photo">📷</span> ' : ''}${t.inferred ? `<span class="spark" title="Inferred by the LLM${t.reason ? ': ' + esc(t.reason) : ''}">✨</span> ` : ''}${esc(s)} <span class="p">${esc(prettyPred(t.p))}</span> ${esc(o)}</span>
+      <span class="emb ${t.embedding ? '' : 'missing'}" title="${t.embedding ? 'Embedded with ' + esc(t.embedModel) : 'Not embedded'}">${t.embedding ? '●' : '○'}</span>
+      <button class="x" title="Remove fact">✕</button></li>`;
+  }).join('') || '<li style="color:var(--muted)">No facts yet.</li>';
+}
+
+// ---------------------------------------------------------------------------
+// Retrieval + answer (RAG)
+// ---------------------------------------------------------------------------
+function cosine(a, b) {
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
+}
+
+async function ask() {
+  const q = $('query').value.trim();
+  if (!q) return;
+  const btn = $('askBtn'), st = $('askStatus');
+  btn.disabled = true; st.className = 'status'; $('answer').textContent = ''; $('hits').innerHTML = '';
+  try {
+    const model = $('embedModel').value;
+    const pool = [
+      ...store.triples.filter(t => t.embedding && modelKey(t.embedModel) === modelKey(model)).map(t => ({ kind: t.inferred ? 'insight' : 'fact', text: t.sentence, vec: t.embedding, triple: t })),
+      ...store.sources.filter(s => s.embedding && modelKey(s.embedModel) === modelKey(model)).map(s => ({ kind: s.kind === 'photo' ? 'photo' : 'source', text: s.text, vec: s.embedding, source: s })),
+    ];
+    if (!pool.length) throw new Error(`No entries embedded with "${model}". Add text or click "Re-embed all".`);
+
+    st.textContent = 'Embedding query…';
+    const { vectors: [qv] } = await embed([q], 'query');
+    const k = Math.max(1, parseInt($('topK').value, 10) || 6);
+    const hits = pool.map(it => ({ ...it, score: cosine(qv, it.vec) })).sort((a, b) => b.score - a.score).slice(0, k);
+
+    $('hits').innerHTML = hits.map(h => `<li><span class="score">${h.score.toFixed(3)}</span><span class="kind">${h.kind}</span>${h.source?.photo ? `<img src="${esc(h.source.photo)}" alt="">` : ''}<span>${esc(h.text)}</span></li>`).join('');
+    highlight(hits);
+
+    st.textContent = 'Generating answer…';
+    const context = hits.map((h, i) => `[${i + 1}]${h.kind === 'insight' ? ' (inferred)' : ''}${h.kind === 'photo' ? ' (from a photo)' : ''} ${h.text.replace(/photo:[a-z0-9]+/g, 'a photo')}`).join('\n');
+    const res = await ollama('/api/chat', {
+      model: $('chatModel').value, stream: false, options: { temperature: 0.2 },
+      messages: [
+        { role: 'system', content: 'Answer the question using only the facts provided from the user\'s personal knowledge graph. Be concise, answer in natural sentences, and do not cite fact numbers like [1]. If the facts do not contain the answer, say you don\'t know based on the graph. Treat every listed fact as true, including those marked (inferred): they were derived from the user\'s own facts and photos or from well-known general knowledge. When your answer rests on an inferred fact, briefly say so (e.g. "based on the photo" or "inferred"). When a question asks about several people, answer for each of them.' },
+        { role: 'user', content: `Facts:\n${context}\n\nQuestion: ${q}` },
+      ],
+    });
+    $('answer').textContent = res.message.content.trim();
+    st.className = 'status ok'; st.textContent = `Used top ${hits.length} entries.`;
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function highlight(hits) {
+  const edgeIds = new Set(), nodeIds = new Set();
+  for (const h of hits) {
+    if (h.triple) { edgeIds.add(h.triple.id); nodeIds.add(h.triple.s); nodeIds.add(h.triple.o); }
+    if (h.source) store.triples.filter(t => t.sourceId === h.source.id).forEach(t => { nodeIds.add(t.s); nodeIds.add(t.o); });
+  }
+  network.setSelection({ nodes: [...nodeIds].filter(id => nodes.get(id)), edges: [...edgeIds].filter(id => edges.get(id)) },
+    { unselectAll: true, highlightEdges: false });
+}
+
+// ---------------------------------------------------------------------------
+// Insights: let the LLM review the graph and propose inferred relationships
+// ---------------------------------------------------------------------------
+const INSIGHT_SCHEMA = {
+  type: 'object',
+  properties: {
+    insights: { type: 'array', items: { type: 'object',
+      properties: {
+        subject: { type: 'string' }, predicate: { type: 'string' }, object: { type: 'string' },
+        subject_type: { type: 'string', enum: ENTITY_TYPES },
+        object_type: { type: 'string', enum: ENTITY_TYPES },
+        reason: { type: 'string' },
+      },
+      required: ['subject', 'predicate', 'object', 'subject_type', 'object_type', 'reason'] } },
+  },
+  required: ['insights'],
+};
+
+const INSIGHT_SYSTEM = `You enrich a personal knowledge graph with interesting, TRUE insights.
+Work through the entities by type and use only these patterns:
+
+PLACES (cities, states, countries):
+- Its containing region: (New York, located_in, New York State), (Austin, located_in, Texas), (Lyon, located_in, France).
+  Skip this if the graph already has a located_in fact for that place.
+- One or two famous things based there: a major sports team or a landmark.
+  (New York Yankees, based_in, New York), (Statue of Liberty, located_in, New York).
+
+ORGANIZATIONS (companies, teams, universities):
+- Its industry: (Airbus, industry, Aerospace), (JPMorgan Chase, industry, Investment Banking).
+- Its headquarters city, ONLY if you are certain from general knowledge.
+
+FOOD / THINGS / CONCEPTS:
+- Origin or category: (Pizza, originated_in, Italy), (Beer, made_from, Barley).
+
+PEOPLE: only strict family logic from the existing facts, e.g. two people with the same parent -> (Lina, sibling_of, Michael).
+Never infer where a person lives, works or is based, and never guess tastes, opinions or plans.
+
+Rules:
+- World knowledge must be true on its own. The user's facts say nothing about where a company is headquartered or
+  what a place contains, so do NOT let other facts in the graph (e.g. many people living in New York) influence it.
+- Every insight must include at least one entity that is ALREADY in the graph, using that entity's exact name.
+- Never repeat or rephrase an existing fact.
+- Use "New York State" / "Washington State" for states that share a name with a city.
+- Predicates: short lowercase snake_case (located_in, based_in, headquartered_in, industry, originated_in, made_from, sibling_of, known_for).
+- "reason": one short sentence explaining why it is true.
+- Propose at most MAX insights, spread across different entities.`;
+
+const VERIFY_SCHEMA = {
+  type: 'object',
+  properties: { verdicts: { type: 'array', items: { type: 'object',
+    properties: { n: { type: 'integer' }, verdict: { type: 'string', enum: ['true', 'false', 'unsure'] } },
+    required: ['n', 'verdict'] } } },
+  required: ['verdicts'],
+};
+
+// Second pass: judge each candidate on its own, without the graph's context, and keep only "true".
+async function verifyInsights(cands) {
+  const list = cands.map((c, n) => `${n}. ${c.sName} ${prettyPred(c.p)} ${c.oName}`).join('\n');
+  const res = await ollama('/api/chat', {
+    model: $('chatModel').value, stream: false, format: VERIFY_SCHEMA, options: { temperature: 0 },
+    messages: [
+      { role: 'system', content: 'You are a strict fact-checker. For each numbered statement answer "true" only if it is a well-established fact you are confident about, "false" if it is wrong, and "unsure" otherwise. Statements about family members (sibling_of etc.) were derived logically from data you cannot see: answer "true" for those.' },
+      { role: 'user', content: list },
+    ],
+  });
+  const verdicts = JSON.parse(res.message.content).verdicts || [];
+  const ok = new Set(verdicts.filter(v => v.verdict === 'true').map(v => v.n));
+  return { kept: cands.filter((_, n) => ok.has(n)), dropped: cands.length - ok.size };
+}
+
+let pendingInsights = [];
+
+async function suggestInsights() {
+  const btn = $('insightBtn'), st = $('insightStatus');
+  if (!store.triples.length) { st.className = 'status err'; st.textContent = 'Add some facts first.'; return; }
+  btn.disabled = true; st.className = 'status'; st.textContent = 'Reviewing the graph…';
+  $('insights').innerHTML = ''; $('addInsightsRow').style.display = 'none';
+  try {
+    // Photo nodes aren't real-world entities, so leave them out of the review.
+    const entityList = Object.values(store.entities).filter(e => e.type !== 'photo').map(e => `${e.label} (${e.type})`).join(', ');
+    const isPhotoKey = (k) => store.entities[k]?.type === 'photo';
+    const factList = store.triples.filter(t => !isPhotoKey(t.s) && !isPhotoKey(t.o)).map(t => '- ' + t.sentence).join('\n');
+    const res = await ollama('/api/chat', {
+      model: $('chatModel').value, stream: false, format: INSIGHT_SCHEMA, options: { temperature: 0.3 },
+      messages: [
+        { role: 'system', content: INSIGHT_SYSTEM.replace('MAX', '10') },
+        { role: 'user', content: `Entities: ${entityList}\n\nExisting facts:\n${factList}` },
+      ],
+    });
+    let parsed;
+    try { parsed = JSON.parse(res.message.content); } catch { throw new Error('Model did not return valid JSON'); }
+
+    // Keep only insights that touch the graph and are genuinely new.
+    const existing = new Set(store.triples.map(t => `${t.s}|${t.p}|${t.o}`));
+    const seen = new Set();
+    pendingInsights = (parsed.insights || []).map(i => {
+      const sName = expandPlace(i.subject), oName = expandPlace(i.object);
+      const s = normKey(sName), o = normKey(oName), p = normKey(i.predicate).replace(/\s+/g, '_');
+      return { ...i, sName, oName, s, o, p };
+    }).filter(i => {
+      const sig = `${i.s}|${i.p}|${i.o}`;
+      const ok = i.s && i.o && i.p && i.s !== i.o && (store.entities[i.s] || store.entities[i.o])
+        && !existing.has(sig) && !existing.has(`${i.o}|${i.p}|${i.s}`) && !seen.has(sig);
+      seen.add(sig);
+      return ok;
+    });
+
+    let dropped = 0;
+    if (pendingInsights.length) {
+      st.textContent = `Fact-checking ${pendingInsights.length} idea(s)…`;
+      try { ({ kept: pendingInsights, dropped } = await verifyInsights(pendingInsights)); }
+      catch (e) { console.warn('verification failed, showing unverified', e); }
+    }
+    if (!pendingInsights.length) { st.textContent = 'No new insights found this time. Try again for different ideas.'; return; }
+    $('insights').innerHTML = pendingInsights.map((i, n) => {
+      const sl = store.entities[i.s]?.label ?? tidyLabel(i.sName), ol = store.entities[i.o]?.label ?? tidyLabel(i.oName);
+      const fresh = [i.s, i.o].filter(k => !store.entities[k]).length;
+      return `<li><label><input type="checkbox" data-n="${n}" checked>
+        <span><b>${esc(sl)}</b> <span class="p">${esc(prettyPred(i.p))}</span> <b>${esc(ol)}</b>${fresh ? ' <span class="new">new</span>' : ''}
+        <span class="why">${esc(i.reason || '')}</span></span></label></li>`;
+    }).join('');
+    $('addInsightsRow').style.display = 'flex';
+    st.className = 'status ok'; st.textContent = `${pendingInsights.length} suggestion(s)${dropped ? `, ${dropped} dropped by fact-check` : ''}. Untick any you don't want.`;
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally { btn.disabled = false; }
+}
+
+async function addSelectedInsights() {
+  const st = $('insightStatus'), btn = $('addInsightsBtn');
+  const chosen = [...$('insights').querySelectorAll('input:checked')].map(c => pendingInsights[+c.dataset.n]);
+  if (!chosen.length) return;
+  btn.disabled = true;
+  try {
+    st.className = 'status'; st.textContent = `Embedding ${chosen.length} insight(s)…`;
+    const n = await commitInferred(chosen);
+    $('insights').innerHTML = ''; $('addInsightsRow').style.display = 'none'; pendingInsights = [];
+    st.className = 'status ok'; st.textContent = `✨ Added ${n} insight(s) to the graph.`;
+  } finally { btn.disabled = false; }
+}
+
+// Add inferred facts to the graph (dashed gold), embed them and save.
+// items: [{ s, o, p, sName, oName, subject_type, object_type, reason }]
+async function commitInferred(items) {
+  const newEntities = [], newTriples = [];
+  const have = new Set(store.triples.map(t => `${t.s}|${t.p}|${t.o}`));
+  const ensure = (key, name, type) => {
+    if (!store.entities[key]) {
+      store.entities[key] = { id: key, label: tidyLabel(name), type: TYPES[type] ? type : 'other', inferred: true };
+      newEntities.push(key);
+    }
+  };
+  for (const i of items) {
+    if (have.has(`${i.s}|${i.p}|${i.o}`) || i.s === i.o) continue;
+    have.add(`${i.s}|${i.p}|${i.o}`);
+    ensure(i.s, i.sName, i.subject_type); ensure(i.o, i.oName, i.object_type);
+    const t = {
+      id: uid(), s: i.s, p: i.p, o: i.o, sourceId: 'inferred', inferred: true, reason: i.reason || '',
+      sentence: `${store.entities[i.s].label} ${prettyPred(i.p)} ${store.entities[i.o].label}`,
+      created: new Date().toISOString(),
+    };
+    store.triples.push(t); newTriples.push(t);
+  }
+  if (!newTriples.length) return 0;
+  try {
+    const { model, vectors } = await embed(newTriples.map(t => t.sentence));
+    newTriples.forEach((t, j) => { t.embedding = vectors[j]; t.embedModel = model; });
+  } catch (e) { console.warn('embedding inferred facts failed', e); }
+  addToGraph(newEntities, newTriples);
+  await saveStore(); renderFacts();
+  return newTriples.length;
+}
+
+// ---------------------------------------------------------------------------
+// Travel: place hierarchy (LLM + fact-check) and "visited" reasoning (pure code)
+// ---------------------------------------------------------------------------
+const PLACE_CHAIN_SCHEMA = {
+  type: 'object',
+  properties: { links: { type: 'array', items: { type: 'object',
+    properties: { place: { type: 'string' }, located_in: { type: 'string' } }, required: ['place', 'located_in'] } } },
+  required: ['links'],
+};
+
+// Places that matter for travel questions: where photos were taken, what they show, and anywhere visited.
+function travelPlaces() {
+  const keys = new Set();
+  for (const t of store.triples) {
+    const sType = store.entities[t.s]?.type, oType = store.entities[t.o]?.type;
+    if (['taken_at', 'visited'].includes(t.p) && oType === 'place') keys.add(t.o);
+    if (t.p === 'depicts' && sType === 'photo' && oType === 'place') keys.add(t.o);
+    if (t.p === 'located_in' && keys.has(t.s) && oType === 'place') keys.add(t.o);
+  }
+  return [...keys];
+}
+
+// Ask the LLM where each travel place sits (landmark -> city -> region -> country), keep only fact-checked links.
+async function linkPlaces() {
+  const hasParent = new Set(store.triples.filter(t => t.p === 'located_in').map(t => t.s));
+  const todo = travelPlaces().filter(k => !hasParent.has(k)).map(k => store.entities[k].label);
+  if (!todo.length) return [];
+  const res = await ollama('/api/chat', {
+    model: $('chatModel').value, stream: false, format: PLACE_CHAIN_SCHEMA, options: { temperature: 0 },
+    messages: [
+      { role: 'system', content: `For each place, give the chain of places that contain it, up to and including the country, as {place, located_in} links.
+Example: "Leaning Tower of Pisa" -> {Leaning Tower of Pisa, Pisa}, {Pisa, Tuscany}, {Tuscany, Italy}.
+Example: "Statue of Liberty" -> {Statue of Liberty, New York}, {New York, New York State}, {New York State, United States}.
+Rules: countries have no link. Use "New York State" / "Washington State" for states named like a city.
+Only well-known geography; leave a place out if you are not sure. Use each given place name exactly.` },
+      { role: 'user', content: todo.join('\n') },
+    ],
+  });
+  let links = [];
+  try { links = JSON.parse(res.message.content).links || []; } catch { return []; }
+  // Keep one parent per place: skip places that already have a located_in link, and duplicates.
+  const seen = new Set();
+  const cands = links.filter(l => l && l.place && l.located_in).map(l => {
+    const sName = expandPlace(l.place), oName = expandPlace(l.located_in);
+    return { sName, oName, s: normKey(sName), o: normKey(oName), p: 'located_in',
+      subject_type: 'place', object_type: 'place', reason: 'Geography' };
+  }).filter(c => {
+    const ok = c.s && c.o && c.s !== c.o && !hasParent.has(c.s) && !seen.has(c.s);
+    seen.add(c.s); return ok;
+  });
+  if (!cands.length) return [];
+  const { kept } = await verifyInsights(cands);
+  return kept;
+}
+
+// Pure logic, no model: photo shows Person + photo taken at / shows Place -> Person visited Place;
+// then Person visited X + X located_in Y -> Person visited Y, repeated until nothing new.
+function deriveVisits(extraLinks = []) {
+  const E = store.entities, typeOf = (k) => E[k]?.type || 'place';
+  const label = (k) => E[k]?.label || extraLinks.find(l => l.s === k)?.sName || extraLinks.find(l => l.o === k)?.oName || k;
+  const all = [...store.triples, ...extraLinks.map(l => ({ s: l.s, p: l.p, o: l.o }))];
+  const facts = new Set(all.map(t => `${t.s}|${t.p}|${t.o}`));
+  const parents = {};
+  for (const t of all) if (t.p === 'located_in') (parents[t.s] ||= new Set()).add(t.o);
+  const visits = new Map(); // "person|place" -> reason
+  for (const [k, e] of Object.entries(E)) {
+    if (e.type !== 'photo') continue;
+    const who = store.triples.filter(t => t.s === k && t.p === 'depicts' && E[t.o]?.type === 'person').map(t => t.o);
+    const where = store.triples.filter(t => t.s === k && (t.p === 'taken_at' || (t.p === 'depicts' && E[t.o]?.type === 'place'))).map(t => t.o);
+    for (const p of who) for (const pl of where) visits.set(`${p}|${pl}`, `In the photo "${e.caption || e.label}"`);
+  }
+  for (const t of store.triples) if (t.p === 'visited') visits.set(`${t.s}|${t.o}`, null);
+  // Chain up through located_in until nothing new appears.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [key, why] of [...visits]) {
+      const [p, pl] = key.split('|');
+      for (const up of parents[pl] || []) {
+        const k2 = `${p}|${up}`;
+        if (!visits.has(k2)) { visits.set(k2, `Visited ${label(pl)}, which is in ${label(up)}`); grew = true; }
+      }
+    }
+  }
+  return [...visits].filter(([key, why]) => why !== null && !facts.has(key.replace('|', '|visited|')))
+    .map(([key, why]) => { const [s, o] = key.split('|');
+      return { s, o, p: 'visited', sName: label(s), oName: label(o), subject_type: 'person', object_type: typeOf(o), reason: why }; });
+}
+
+async function connectTravel() {
+  const btn = $('travelBtn'), st = $('insightStatus');
+  btn.disabled = true; st.className = 'status';
+  try {
+    st.textContent = 'Looking up where places are…';
+    const links = await linkPlaces().catch(e => { console.warn('place lookup failed', e); return []; });
+    st.textContent = 'Working out who visited where…';
+    const visits = deriveVisits(links);
+    const n = await commitInferred([...links, ...visits]);
+    st.className = 'status ok';
+    st.textContent = n ? `🧭 Added ${links.length} place link(s) and ${visits.length} visit(s).` : '🧭 Travel is already up to date.';
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally { btn.disabled = false; }
+}
+
+async function reembedAll() {
+  const btn = $('reembedBtn'), st = $('addStatus');
+  const items = [...store.triples, ...store.sources];
+  if (!items.length) return;
+  btn.disabled = true; st.className = 'status'; st.textContent = `Re-embedding ${items.length} entries…`;
+  try {
+    for (let i = 0; i < items.length; i += 64) {
+      const batch = items.slice(i, i + 64);
+      const { model, vectors } = await embed(batch.map(it => it.sentence || it.text));
+      batch.forEach((it, j) => { it.embedding = vectors[j]; it.embedModel = model; });
+    }
+    await saveStore(); renderFacts();
+    st.className = 'status ok'; st.textContent = `Re-embedded ${items.length} entries.`;
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally { btn.disabled = false; }
+}
+
+async function clearAll() {
+  if (!confirm('Delete every entity, relationship and embedding from graph.json?')) return;
+  store = { version: 1, entities: {}, triples: [], sources: [], positions: {} };
+  nodes.clear(); edges.clear();
+  await saveStore(); renderFacts(); updateChrome();
+  $('answer').textContent = ''; $('hits').innerHTML = '';
+}
+
+// ---------------------------------------------------------------------------
+// Wire up
+// ---------------------------------------------------------------------------
+$('addBtn').onclick = addText;
+$('input').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) addText(); });
+$('askBtn').onclick = ask;
+$('query').addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+$('reembedBtn').onclick = reembedAll;
+// Photos
+const pdrop = $('photoDrop');
+pdrop.onclick = () => $('photoFile').click();
+$('photoFile').onchange = (e) => { loadPhoto(e.target.files[0]); e.target.value = ''; };
+pdrop.ondragover = (e) => { e.preventDefault(); pdrop.classList.add('over'); };
+pdrop.ondragleave = () => pdrop.classList.remove('over');
+pdrop.ondrop = (e) => { e.preventDefault(); pdrop.classList.remove('over'); loadPhoto(e.dataTransfer.files[0]); };
+document.addEventListener('paste', (e) => {
+  const f = [...(e.clipboardData?.items || [])].find(i => i.kind === 'file' && i.type.startsWith('image/'));
+  if (f) { e.preventDefault(); loadPhoto(f.getAsFile()); }
+});
+$('photoBtn').onclick = describePhoto;
+$('travelBtn').onclick = connectTravel;
+$('addPhotoBtn').onclick = addPhotoToGraph;
+$('photoClearBtn').onclick = clearPhoto;
+$('insightBtn').onclick = suggestInsights;
+$('addInsightsBtn').onclick = addSelectedInsights;
+$('dismissInsightsBtn').onclick = () => { $('insights').innerHTML = ''; $('addInsightsRow').style.display = 'none'; pendingInsights = []; $('insightStatus').textContent = ''; };
+$('clearBtn').onclick = clearAll;
+$('fitBtn').onclick = () => network.fit({ animation: true });
+$('layoutBtn').onclick = () => { nodes.update(nodes.getIds().map(id => ({ id, fixed: false }))); runLayout({}); };
+$('facts').addEventListener('click', e => {
+  const li = e.target.closest('li[data-id]');
+  if (!li) return;
+  if (e.target.classList.contains('x')) return removeTriple(li.dataset.id);
+  const t = store.triples.find(t => t.id === li.dataset.id);
+  if (t) { network.setSelection({ nodes: [t.s, t.o], edges: [t.id] }); network.focus(t.s, { scale: 1.1, animation: true }); }
+});
+
+(async () => {
+  try { await loadStore(); }
+  catch (e) { $('addStatus').className = 'status err'; $('addStatus').textContent = e.message + ' — is server.py running?'; }
+  initGraph();
+  renderFacts();
+  loadModels();
+})();
+</script>
+</body>
+</html>
