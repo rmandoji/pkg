@@ -13,3 +13,6 @@ test-images/
 .DS_Store
 __pycache__/
 *.pyc
+
+# Speed-test results (each device writes its own)
+tools/benchmark-*.txt
