@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Models and engine</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ee; --muted:#8b93a5; --ok:#4cc38a; --bad:#ff6b6b; --accent:#6ea8fe; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; }
+  h1 { font-size:20px; margin:0 0 8px; } h2 { font-size:16px; margin:0 0 8px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; margin:12px 0; }
+  .row { display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--line); }
+  .row:last-child { border-bottom:0; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  button { background:var(--accent); color:#0b1020; border:0; border-radius:8px; padding:10px 16px; font-weight:600; font-size:15px; }
+  button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button:disabled { opacity:.5; }
+  .seg { display:flex; gap:8px; margin:8px 0; }
+  pre { white-space:pre-wrap; word-break:break-all; font:11px/1.35 ui-monospace, monospace; max-height:320px; overflow:auto; margin:8px 0 0; }
+  progress { width:100%; }
+</style>
+</head>
+<body>
+<h1>Models and engine</h1>
+
+<div class="panel">
+  <h2>Models</h2>
+  <div id="files"></div>
+  <div style="margin-top:10px"><button id="download" hidden>Download models (3.1 GB)</button></div>
+  <div class="muted" id="modelNote" style="margin-top:8px"></div>
+</div>
+
+<div class="panel">
+  <h2>Engine</h2>
+  <div id="engine" class="muted">…</div>
+  <div class="seg">
+    <button id="npu">Use NPU</button>
+    <button id="cpu" class="secondary">Use CPU</button>
+  </div>
+  <div class="muted">The NPU is the Hexagon processor in Snapdragon chips. The CPU option runs the same model the way Termux does.</div>
+  <div style="display:flex; gap:8px; margin-top:10px">
+    <button class="secondary" id="showLog">Show engine log</button>
+    <button class="secondary" id="open" hidden>Open the knowledge graph</button>
+  </div>
+  <pre id="log" hidden></pre>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const gb = (n) => (n / 1e9).toFixed(2) + ' GB';
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  return r.json();
+}
+async function refresh() {
+  const m = await api('/models');
+  $('files').innerHTML = m.files.map(f => `<div class="row"><span>${f.label}</span>
+    <span class="${f.ready ? 'ok' : ''}">${f.ready ? '✓ ' + gb(f.size) : gb(f.have) + ' / ' + gb(f.size)}</span></div>`).join('');
+  $('download').hidden = m.ready;
+  $('download').disabled = m.downloading;
+  $('download').textContent = m.downloading ? `Downloading ${m.current}…` : 'Download models (3.1 GB)';
+  $('modelNote').innerHTML = m.error ? `<span class="bad">${m.error}</span>` :
+    m.ready ? '' : `Use Wi-Fi. Keep the app open until it finishes. Folder: ${m.dir}`;
+
+  const e = await api('/engine');
+  const state = { ready: '<span class="ok">running</span>', starting: 'starting… (the first start on the NPU can take a minute)',
+    failed: '<span class="bad">failed</span>', stopped: 'stopped' }[e.state] || e.state;
+  $('engine').innerHTML = `${e.phone} · ${e.soc} · llama.cpp ${e.llamaBuild}<br>Device: <b>${e.device.toUpperCase()}</b> · ${state}` +
+    (e.state === 'ready' ? ` in ${e.startSeconds.toFixed(1)} s · embeddings on the ${e.embedDevice.toUpperCase()}` : '') +
+    (e.error ? `<br><span class="bad">${e.error.replace(/</g, '&lt;')}</span>` : '');
+  $('npu').className = e.device === 'npu' ? '' : 'secondary';
+  $('cpu').className = e.device === 'cpu' ? '' : 'secondary';
+  $('npu').disabled = $('cpu').disabled = !m.ready;
+  $('open').hidden = !m.ready;
+  if (!$('log').hidden) $('log').textContent = await (await fetch('/engine/log')).text();
+}
+$('download').onclick = async () => { await api('/models/download', {}); refresh(); };
+$('npu').onclick = async () => { await api('/engine', { device: 'npu' }); refresh(); };
+$('cpu').onclick = async () => { await api('/engine', { device: 'cpu' }); refresh(); };
+$('showLog').onclick = () => { $('log').hidden = !$('log').hidden; refresh(); };
+$('open').onclick = () => location.href = '/';
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

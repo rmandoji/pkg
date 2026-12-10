@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speed test</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ee; --muted:#8b93a5; --ok:#4cc38a; --warn:#f0b429; --bad:#ff6b6b; --accent:#6ea8fe; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; margin:12px 0; }
+  label { display:flex; align-items:center; gap:8px; margin:6px 0; }
+  button { background:var(--accent); color:#0b1020; border:0; border-radius:8px; padding:10px 16px; font-weight:600; font-size:15px; }
+  button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button:disabled { opacity:.5; }
+  textarea { width:100%; min-height:110px; background:#0b0d12; color:var(--text); border:1px solid var(--line); border-radius:8px; font:12px ui-monospace, monospace; padding:8px; }
+  pre { white-space:pre-wrap; word-break:break-word; font:12px/1.4 ui-monospace, monospace; margin:0; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:right; padding:6px 4px; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .faster { color:var(--ok); font-weight:600; } .slower { color:var(--bad); font-weight:600; }
+  input[type=number] { width:60px; background:#0b0d12; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px; }
+</style>
+</head>
+<body>
+<h1>Speed test: CPU vs NPU</h1>
+<div class="muted" id="deviceLine">Checking the engine…</div>
+
+<div class="panel">
+  <label><input type="checkbox" id="runNpu" checked> NPU (Hexagon), in this app</label>
+  <label><input type="checkbox" id="runCpu"> CPU, in this app (same model, for a side-by-side check; takes longer)</label>
+  <label><input type="checkbox" id="runPhoto" checked> Include the photo test</label>
+  <label style="flex-wrap:wrap">Photo (use the one you gave Termux's --image): <input type="file" id="photoFile" accept="image/jpeg,image/png"></label>
+  <label>Fact-extraction runs (heat check) <input type="number" id="runs" value="3" min="1" max="10"></label>
+  <div style="display:flex; gap:8px; margin-top:10px">
+    <button id="go">Run speed test</button>
+    <button class="secondary" id="copy" disabled>Copy results</button>
+  </div>
+</div>
+
+<div class="panel">
+  <div><b>Termux CPU results</b> <span class="muted" id="baseStatus"></span></div>
+  <div class="muted">Paste the file phone_benchmark.py saved in Termux (benchmark-&lt;phone&gt;.txt) to compare against it.</div>
+  <textarea id="baseline" placeholder="Device: …&#10;Answer a question  (app: 'Ask the graph')&#10;    23.1 s  slow  …"></textarea>
+</div>
+
+<div class="panel" id="tablePanel" hidden><div id="table"></div></div>
+<div class="panel"><pre id="log"></pre></div>
+
+<script src="bench-data.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const TASKS = Object.keys(BENCH.TARGETS);
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let lines = [];
+const say = (s = '') => { lines.push(s); $('log').textContent = lines.join('\n'); window.scrollTo(0, document.body.scrollHeight); };
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `${path} failed (${r.status})`);
+  return data;
+}
+
+// ---- Termux baseline ---------------------------------------------------------------------------
+function parseBaseline(text) {
+  const out = { device: '', tasks: {} };
+  let cur = null;
+  for (const line of text.split(/\r?\n/)) {
+    const dev = line.match(/^Device:\s*(.+?)\s{2,}/) || line.match(/^Device:\s*(.+)$/);
+    if (dev) out.device = dev[1].trim();
+    if (/^={10,}/.test(line)) cur = null;               // the summary table follows; per-run lines are more precise
+    const head = TASKS.find(t => line.startsWith(t + '  ') || line === t);
+    if (head) { cur = head; continue; }
+    if (/^Loading the model/.test(line)) { cur = null; continue; }
+    const v = line.match(/^\s+([\d.]+) s\s+(fine|slow|TOO SLOW)\b/);
+    if (v && cur) (out.tasks[cur] = out.tasks[cur] || []).push(parseFloat(v[1]));
+  }
+  return out;
+}
+let baseline = { device: '', tasks: {} };
+function refreshBaseline() {
+  const text = $('baseline').value;
+  try { localStorage.setItem('pkg.termuxBaseline', text); } catch (e) {}
+  baseline = parseBaseline(text);
+  const n = Object.keys(baseline.tasks).length;
+  $('baseStatus').textContent = n ? `· ${n} tasks read${baseline.device ? ' from ' + baseline.device : ''}` : (text.trim() ? '· no results found in this text' : '');
+  renderTable();
+}
+$('baseline').addEventListener('input', refreshBaseline);
+
+// ---- Engine ------------------------------------------------------------------------------------
+async function engineStatus() { return api('/engine'); }
+async function useDevice(device) {
+  let st = await engineStatus();
+  if (st.device !== device || st.state !== 'ready') {
+    say(`Starting the engine on the ${device.toUpperCase()}…`);
+    const t0 = performance.now();
+    await api('/engine', { device });
+    for (;;) {
+      await sleep(500);
+      st = await engineStatus();
+      if (st.state === 'ready') break;
+      if (st.state === 'failed') throw new Error(`The ${device.toUpperCase()} engine didn't start: ${st.error}`);
+    }
+    say(`  ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (embeddings on the ${st.embedDevice.toUpperCase()})`);
+  }
+  return st;
+}
+
+// ---- The tests (same requests as tools/phone_benchmark.py) ---------------------------------------
+async function chat(system, user, fmt, images, numPredict = 2048) {
+  const msg = { role: 'user', content: user };
+  if (images) msg.images = images;
+  const body = { model: 'qwen3.5:4b', stream: false, think: false, keep_alive: '10m',
+    options: { temperature: 0, num_predict: numPredict },
+    messages: (system ? [{ role: 'system', content: system }] : []).concat([msg]) };
+  if (fmt) body.format = fmt;
+  const t0 = performance.now();
+  const r = await api('/ollama/api/chat', body);
+  r._wall = (performance.now() - t0) / 1000;
+  return r;
+}
+function rates(r) {
+  const pe = r.prompt_eval_count || 0, pd = (r.prompt_eval_duration || 0) / 1e9;
+  const ec = r.eval_count || 0, ed = (r.eval_duration || 0) / 1e9;
+  return pd && ed ? `read ${pe} tokens at ${(pe / pd).toFixed(0)}/s, wrote ${ec} at ${(ec / ed).toFixed(1)}/s` : '';
+}
+function validJson(text, key) { try { return (JSON.parse(text)[key] || []).length; } catch (e) { return null; } }
+
+async function photoBase64() {
+  // Same as the app: shrink to 1024 px and re-encode as JPEG.
+  let blob = $('photoFile').files[0];
+  if (!blob) {
+    const r = await fetch('test-images/app-graph-mike-kathy.jpg');
+    if (!r.ok) throw new Error('choose a photo above to include this test');
+    blob = await r.blob();
+  }
+  const img = await createImageBitmap(blob);
+  const s = Math.min(1, 1024 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.88).split(',')[1];
+}
+
+const results = {};   // results[device][task] = [seconds…]
+const heat = {};
+
+async function runOn(device, runs, withPhoto) {
+  const res = results[device] = {};
+  const speeds = heat[device] = [];
+  const record = (name, secs, detail) => {
+    const [fine, slow] = BENCH.TARGETS[name];
+    const verdict = secs <= fine ? 'fine' : secs <= slow ? 'slow' : 'TOO SLOW';
+    (res[name] = res[name] || []).push(secs);
+    say(`  ${secs.toFixed(1).padStart(6)} s  ${verdict.padEnd(9)}${detail}`);
+    renderTable();
+  };
+  say(`\n######## ${device.toUpperCase()} ########`);
+  await useDevice(device);
+
+  say('Loading the model (first request)…');
+  let r = await chat(null, 'Say OK.', null, null, 5);
+  say(`  ${r._wall.toFixed(1).padStart(6)} s`);
+
+  say("\nAnswer a question  (app: 'Ask the graph')");
+  r = await chat(BENCH.PROMPTS.FACT_RULES, 'Facts:\n' + BENCH.FACTS.map((f, i) => `[${i + 1}] ${f}`).join('\n') +
+    "\n\nQuestion: Where does Lina's father live?");
+  record('Answer a question', r._wall, `${rates(r)}  -> ${JSON.stringify(r.message.content.trim().slice(0, 70))}`);
+
+  say(`\nExtract facts  (app: 'Extract & add to graph'), ${runs} runs to check for heat slowdown`);
+  const text = "Tim lives in New York, he loves pizza and beer, his wife's name is Anna and they have 2 kids, Michael and Lina.";
+  for (let i = 0; i < runs; i++) {
+    r = await chat(BENCH.PROMPTS.EXTRACT_SYSTEM, `Known entities: ${BENCH.KNOWN.join(', ')}\n\nText:\n${text}`, BENCH.EXTRACT_SCHEMA);
+    const n = validJson(r.message.content, 'triples');
+    if (r.eval_duration) speeds.push(r.eval_count / (r.eval_duration / 1e9));
+    record('Extract facts', r._wall, `run ${i + 1}: ${rates(r)}, ` + (n !== null ? `${n} facts` : 'INVALID JSON'));
+  }
+
+  say("\nSuggest insights  (app: 'Suggest insights')");
+  r = await chat(BENCH.PROMPTS.INSIGHT_SYSTEM.replace('MAX', '10'),
+    'Entities: ' + BENCH.KNOWN.join(', ') + '\n\nExisting facts:\n' + BENCH.FACTS.map(f => '- ' + f).join('\n'), BENCH.INSIGHT_SCHEMA);
+  const n = validJson(r.message.content, 'insights');
+  record('Suggest insights', r._wall, `${rates(r)}, ` + (n !== null ? `${n} ideas` : 'INVALID JSON'));
+
+  say('\nEmbed 19 sentences  (app: every new fact, and every question)');
+  const input = BENCH.EMBED_TEXTS.map(t => 'search_document: ' + t);
+  let t0 = performance.now();
+  await api('/ollama/api/embed', { model: 'nomic-embed-text', input });
+  const t1 = performance.now();
+  await api('/ollama/api/embed', { model: 'nomic-embed-text', input });
+  record('Embed 19 sentences', (performance.now() - t1) / 1000, `(first call: ${((t1 - t0) / 1000).toFixed(1)} s)`);
+
+  if (withPhoto) {
+    say("\nDescribe a photo  (app: 'Describe & suggest facts', first step)");
+    try {
+      r = await chat(null, BENCH.PROMPTS.DESCRIBE_PROMPT, null, [await photoBase64()], 1024);
+      record('Describe a photo', r._wall, `resized to 1024 px; ${rates(r)}`);
+      say('  First words: ' + r.message.content.trim().replace(/\n/g, ' ').slice(0, 160));
+    } catch (e) {
+      say('  Photo test failed: ' + e.message);
+    }
+  }
+  if (speeds.length > 1) {
+    const drop = 1 - speeds[speeds.length - 1] / speeds[0];
+    say(`\nHeat: writing speed went from ${speeds[0].toFixed(1)} to ${speeds[speeds.length - 1].toFixed(1)} tokens/s over ${speeds.length} runs` +
+      (drop > 0.2 ? ` (${(drop * 100).toFixed(0)}% slower: the phone is throttling).` : ' (steady).'));
+  }
+}
+
+// ---- Results table -----------------------------------------------------------------------------
+const mean = (v) => v && v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+const fmt = (v) => !v || !v.length ? '–' : v.length === 1 ? `${v[0].toFixed(1)} s` : `${Math.min(...v).toFixed(1)}–${Math.max(...v).toFixed(1)} s`;
+function speedup(base, x) {
+  const a = mean(base), b = mean(x);
+  if (a == null || b == null || !b) return '–';
+  const f = a / b;
+  return f >= 1 ? `<span class="faster">${f.toFixed(1)}× faster</span>` : `<span class="slower">${(1 / f).toFixed(1)}× slower</span>`;
+}
+function renderTable() {
+  const cols = [];
+  if (Object.keys(baseline.tasks).length) cols.push(['Termux CPU', baseline.tasks]);
+  if (results.cpu) cols.push(['App CPU', results.cpu]);
+  if (results.npu) cols.push(['App NPU', results.npu]);
+  if (!cols.length) { $('tablePanel').hidden = true; return; }
+  const ref = baseline.tasks && Object.keys(baseline.tasks).length ? baseline.tasks : results.cpu;
+  const refName = ref === baseline.tasks ? 'Termux' : 'App CPU';
+  let h = `<table><tr><th>Task</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}${results.npu && ref ? `<th>NPU vs ${refName}</th>` : ''}</tr>`;
+  for (const t of TASKS) {
+    if (!cols.some(c => c[1][t])) continue;
+    h += `<tr><td>${t}</td>${cols.map(c => `<td>${fmt(c[1][t])}</td>`).join('')}`;
+    if (results.npu && ref) h += `<td>${speedup(ref[t], results.npu[t])}</td>`;
+    h += '</tr>';
+  }
+  h += '</table><div class="muted" style="margin-top:6px">Times are wall-clock seconds per request, as the app sees them. Ranges are over the repeated runs; speed-ups compare averages.</div>';
+  $('table').innerHTML = h;
+  $('tablePanel').hidden = false;
+}
+
+function reportText(st) {
+  const out = [`Device: ${st.phone} (${st.soc})   llama.cpp ${st.llamaBuild}`,
+    `Model:  Qwen3.5-4B Q4_0 + mmproj Q8_0   Embeddings: nomic-embed-text-v1.5 Q8_0`,
+    `Date:   ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`, ''];
+  out.push(...lines, '', '='.repeat(72));
+  const cols = [['Termux CPU', baseline.tasks], ['App CPU', results.cpu], ['App NPU', results.npu]].filter(c => c[1] && Object.keys(c[1]).length);
+  out.push('Task'.padEnd(22) + cols.map(c => c[0].padStart(14)).join(''));
+  for (const t of TASKS) if (cols.some(c => c[1][t])) out.push(t.padEnd(22) + cols.map(c => fmt(c[1][t]).replace('–', '-').padStart(14)).join(''));
+  return out.join('\n');
+}
+
+$('go').onclick = async () => {
+  const devices = [$('runCpu').checked && 'cpu', $('runNpu').checked && 'npu'].filter(Boolean);
+  if (!devices.length) return;
+  $('go').disabled = true; $('copy').disabled = true;
+  lines = []; for (const k of Object.keys(results)) delete results[k];
+  try { window.Android && Android.keepScreenOn(true); } catch (e) {}
+  const runs = Math.max(1, Math.min(10, parseInt($('runs').value) || 3));
+  let st;
+  try {
+    for (const d of devices) await runOn(d, runs, $('runPhoto').checked);
+    st = await engineStatus();
+    // Leave the app on the NPU afterwards.
+    if (st.device !== 'npu') { say('\nSwitching the app back to the NPU…'); await useDevice('npu'); }
+    const saved = await api('/bench/save', { text: reportText(st) });
+    say(`\nSaved to ${saved.path}`);
+  } catch (e) {
+    say('\nERROR: ' + e.message);
+    say('Engine log: open the menu > Models & engine.');
+  } finally {
+    try { window.Android && Android.keepScreenOn(false); } catch (e) {}
+    $('go').disabled = false; $('copy').disabled = false;
+  }
+};
+$('copy').onclick = async () => {
+  const text = reportText(await engineStatus());
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; }
+  catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); $('copy').textContent = 'Copied'; }
+  setTimeout(() => $('copy').textContent = 'Copy results', 1500);
+};
+
+(async () => {
+  try { $('baseline').value = localStorage.getItem('pkg.termuxBaseline') || ''; } catch (e) {}
+  if (!$('baseline').value) {
+    // A baseline shipped with the app (android/app/src/main/assets/termux-baseline.txt), if there is one.
+    const r = await fetch('termux-baseline.txt').catch(() => null);
+    if (r && r.ok) $('baseline').value = await r.text();
+  }
+  refreshBaseline();
+  try {
+    const st = await engineStatus();
+    $('deviceLine').textContent = `${st.phone} · ${st.soc} · llama.cpp ${st.llamaBuild} · engine: ${st.device.toUpperCase()} (${st.state})`;
+  } catch (e) { $('deviceLine').textContent = 'Engine not reachable: ' + e.message; }
+})();
+</script>
+</body>
+</html>

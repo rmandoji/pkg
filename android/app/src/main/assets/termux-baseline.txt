@@ -1,0 +1,32 @@
+Device: Canoe for arm64   Ollama 0.40.21
+Model:  qwen3.5:4b (Q4_K_M, gguf)   Embeddings: nomic-embed-text
+Date:   2026-12-09 16:10
+
+Loading the model (first request includes loading it into memory)...
+     0.3 s  (load 0.0 s)
+
+Answer a question  (app: 'Ask the graph')
+     5.5 s  fine       read 418 tokens at 89/s, wrote 15 at 19.8/s  -> "Lina's father is Tim, and he lives in New York."
+
+Extract facts  (app: 'Extract & add to graph'), 3 runs to check for heat slowdown
+    30.5 s  slow       run 1: read 800 tokens at 77/s, wrote 351 at 17.5/s, 8 facts
+    23.1 s  fine       run 2: read 800 tokens at 6406/s, wrote 351 at 15.3/s, 8 facts
+    21.1 s  fine       run 3: read 800 tokens at 6015/s, wrote 351 at 16.8/s, 8 facts
+
+Suggest insights  (app: 'Suggest insights')
+    53.9 s  fine       read 623 tokens at 70/s, wrote 730 at 16.3/s, 10 ideas
+
+Embed 19 sentences  (app: every new fact, and every question)
+     1.1 s  fine       (first call incl. loading: 1.6 s)
+
+(Photo test skipped: add --image path/to/photo.jpg to include it.)
+
+========================================================================
+Task                      This device  Fine if under   Mac mini M4
+(Mac mini M4, 16 GB, Dec 2026, same script)
+Answer a question                 5 s           10 s         1.5 s
+Extract facts                 21-30 s           30 s       13-14 s
+Suggest insights                 54 s          120 s          28 s
+Embed 19 sentences                1 s            5 s         0.2 s
+
+Heat: writing speed went from 17.5 to 16.8 tokens/s over 3 runs (steady).

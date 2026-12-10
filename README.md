@@ -76,6 +76,32 @@ On any system you can also run `python3 launch.py` (Windows: `py launch.py`), wh
 
 The model dropdowns at the top of the page list whatever you have installed, so you can try other models. Photos need a model that can read images (Ollama lists it with the "vision" capability); the app tells you if the chosen one can't.
 
+## Android app (runs on the phone's NPU)
+
+`android/` holds an Android app that runs the same knowledge graph entirely on the phone, with the model on the **Snapdragon Hexagon NPU** instead of the CPU. It shows the same `index.html` (copied in at build time) and answers its Ollama calls with [llama.cpp](https://github.com/ggml-org/llama.cpp)'s official Snapdragon build, so prompts and results match the desktop app.
+
+- **Phones:** Snapdragon 8 Gen 2 or newer (Hexagon v73+); built and tuned for the Snapdragon 8 Elite. Android 12 or newer. About 4 GB free storage.
+- **Models:** the same Qwen3.5 4B in Q4_0 (the NPU computes Q4_0; Ollama's default Q4_K_M would fall back to the CPU), its photo reader, and nomic-embed-text v1.5. 3.1 GB, downloaded by the app on first start or copied over USB.
+- **Speed test:** menu > *Speed test (CPU vs NPU)* runs the same requests as `tools/phone_benchmark.py`, on the NPU and optionally on the CPU, and compares them with the Termux results you paste in.
+- **Switch NPU/CPU:** menu > *Models & engine*.
+
+Build it on a Mac (JDK 17 and the Android SDK; no NDK or Docker needed):
+
+```bash
+cd android
+./scripts/fetch-llama.sh            # llama.cpp b13107, Android Snapdragon build
+./gradlew assembleRelease           # -> app/build/outputs/apk/release/app-release.apk
+./scripts/install-to-phone.sh       # installs it, and copies models from ~/android-dev/models if you have them
+```
+
+| File | What it is |
+|---|---|
+| `android/app/src/main/java/app/pkg/graph/Engine.kt` | Starts llama-server on the NPU (`--device HTP0`) or CPU |
+| `android/app/src/main/java/app/pkg/graph/OllamaShim.kt` | Turns the app's Ollama calls into llama-server calls |
+| `android/app/src/main/java/app/pkg/graph/AppServer.kt` | The phone's `server.py`: serves the page, saves the graph and photos |
+| `android/app/src/main/assets/bench.html` | The CPU vs NPU speed test |
+| `android/scripts/gen-bench-data.py` | Copies the prompts from `tools/phone_benchmark.py` into the speed test |
+
 ## Where your data lives
 
 | What | Where |
