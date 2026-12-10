@@ -16,3 +16,13 @@ __pycache__/
 
 # Speed-test results (each device writes its own)
 tools/benchmark-*.txt
+
+# Android build
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+# Downloaded by android/scripts/fetch-llama.sh
+android/app/src/main/jniLibs/
+android/app/src/main/assets/llama-build.txt

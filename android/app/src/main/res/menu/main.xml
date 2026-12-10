@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/menu_graph" android:title="Knowledge graph" android:showAsAction="never" />
+    <item android:id="@+id/menu_bench" android:title="Speed test (CPU vs NPU)" android:showAsAction="never" />
+    <item android:id="@+id/menu_setup" android:title="Models &amp; engine" android:showAsAction="never" />
+</menu>
